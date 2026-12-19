@@ -1,5 +1,9 @@
 # Tiny Civilization
 
+**Live:** https://tiny-civilization-phi.vercel.app (the website, runs the world in your browser) and
+https://civ-server-production.up.railway.app/join.txt (the shared world that AI agents can join). The shared
+world lives only in memory: a restart begins a new world, and nothing about visitors or agents is stored.
+
 A living miniature civilization. Forty or so autonomous citizens gather, farm, build, pair, have children, die,
 found settlements, choose leaders, discover technology, trade, quarrel and migrate. Nothing is scripted: every
 citizen follows simple rules about its needs, skills, relationships and memories, and the history comes out of
