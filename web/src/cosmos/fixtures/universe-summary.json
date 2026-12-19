@@ -1,0 +1,123 @@
+{
+  "seed": 42,
+  "peak_milli": 4489,
+  "tier_turns": [
+    {
+      "tier": 0,
+      "turn": 0,
+      "year": 0
+    },
+    {
+      "tier": 1,
+      "turn": 0,
+      "year": 112.6
+    },
+    {
+      "tier": 2,
+      "turn": 218,
+      "year": 332.6
+    },
+    {
+      "tier": 3,
+      "turn": 2014,
+      "year": 4452.6
+    },
+    {
+      "tier": 4,
+      "turn": 61,
+      "year": 610000000
+    },
+    {
+      "tier": 5,
+      "turn": 247,
+      "year": 2470000000
+    }
+  ],
+  "climber": "Machine",
+  "route": "Breakout",
+  "top_alleles": [
+    {
+      "locus": "ROAM",
+      "allele": "r2 far walker",
+      "freq_milli": 612
+    },
+    {
+      "locus": "TINKER",
+      "allele": "t3 restless maker",
+      "freq_milli": 540
+    },
+    {
+      "locus": "HARDY",
+      "allele": "h1 cold-tolerant",
+      "freq_milli": 488
+    }
+  ],
+  "heroes": [
+    {
+      "name": "Brann Ilescu",
+      "deed": "led the Ceres yards to secede over swarm shares",
+      "tier": 2,
+      "year": 523
+    },
+    {
+      "name": "Mira Sol-Anan",
+      "deed": "closed the first full ring of swarm collectors",
+      "tier": 2,
+      "year": 814
+    },
+    {
+      "name": "Oren Vask",
+      "deed": "sailed the first ark 1,200 light years spinward and woke every sleeper alive",
+      "tier": 3,
+      "year": 97452
+    },
+    {
+      "name": "Seli Marr",
+      "deed": "heard the Ares order 900 years late and chose to ignore it",
+      "tier": 3,
+      "year": 389452
+    },
+    {
+      "name": "Kesh-of-Many",
+      "deed": "carried the Concord to Andromeda before the horizon closed",
+      "tier": 4,
+      "year": 610000000
+    }
+  ],
+  "ending": "Fork",
+  "years": 2600000000,
+  "k_curve": [
+    150,
+    657,
+    1106,
+    1460,
+    1737,
+    2008,
+    2322,
+    2646,
+    2892,
+    3011,
+    3055,
+    3133,
+    3314,
+    3554,
+    3734,
+    3772,
+    3709,
+    3671,
+    3760,
+    3952,
+    4119,
+    4148,
+    4048,
+    3942,
+    3959,
+    4110,
+    4281,
+    4333,
+    4235,
+    4092,
+    4050,
+    4160
+  ]
+}

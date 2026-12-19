@@ -1,0 +1,750 @@
+{
+  "phase": "Eons",
+  "tier": 2,
+  "turn": 840,
+  "turn_years": 1,
+  "year": 952.6,
+  "kardashev": {
+    "milli": 1615,
+    "tier": 2,
+    "millidex": 22150,
+    "climber": "Concord",
+    "capped_by": null,
+    "sources": [
+      {
+        "kind": "Swarm",
+        "millidex": 22150
+      },
+      {
+        "kind": "Machine",
+        "millidex": 16600
+      },
+      {
+        "kind": "Grid",
+        "millidex": 15800
+      },
+      {
+        "kind": "Mirrors",
+        "millidex": 15100
+      }
+    ],
+    "next_gate": {
+      "name": "InterstellarSail",
+      "progress_milli": 380
+    }
+  },
+  "planet": {
+    "detail": "summary",
+    "population": 7900000000,
+    "grid_share_milli": 820,
+    "clean_milli": 640,
+    "carbon_ppm": 415,
+    "warming_milli_c": 1300,
+    "flooded_tiles": 6,
+    "mirrors": 12,
+    "links": []
+  },
+  "system": {
+    "detail": "full",
+    "swarm_share_milli": 240,
+    "swarm_collectors": 4800,
+    "sites": [
+      {
+        "body": 1,
+        "colony": null,
+        "population": 7100000000,
+        "status": "Colony"
+      },
+      {
+        "body": 2,
+        "colony": 1,
+        "population": 4200000,
+        "status": "Colony"
+      },
+      {
+        "body": 3,
+        "colony": 2,
+        "population": 18500000,
+        "status": "Colony"
+      },
+      {
+        "body": 4,
+        "colony": 3,
+        "population": 960000,
+        "status": "Outpost"
+      },
+      {
+        "body": 6,
+        "colony": null,
+        "population": 0,
+        "status": "Lost"
+      },
+      {
+        "body": 7,
+        "colony": 4,
+        "population": 310000,
+        "status": "Colony"
+      },
+      {
+        "body": 8,
+        "colony": null,
+        "population": 0,
+        "status": "Empty"
+      }
+    ],
+    "launches": [
+      {
+        "id": 31,
+        "from": 3,
+        "to": 6,
+        "launched_turn": 828,
+        "arrive_turn": 846,
+        "status": "InFlight",
+        "hero": null
+      },
+      {
+        "id": 32,
+        "from": 2,
+        "to": 4,
+        "launched_turn": 836,
+        "arrive_turn": 842,
+        "status": "InFlight",
+        "hero": 4
+      },
+      {
+        "id": 33,
+        "from": 1,
+        "to": 8,
+        "launched_turn": 819,
+        "arrive_turn": 851,
+        "status": "InFlight",
+        "hero": null
+      },
+      {
+        "id": 30,
+        "from": 3,
+        "to": 7,
+        "launched_turn": 801,
+        "arrive_turn": 822,
+        "status": "Failed",
+        "hero": 2
+      }
+    ]
+  },
+  "colonies": [
+    {
+      "id": 1,
+      "name": "Luna Concord",
+      "home": {
+        "kind": "Body",
+        "id": 2
+      },
+      "parent": null,
+      "population": 4200000,
+      "millidex": 19400,
+      "alleles": [
+        [
+          401,
+          109,
+          375,
+          115
+        ],
+        [
+          254,
+          238,
+          263,
+          245
+        ],
+        [
+          236,
+          87,
+          435,
+          242
+        ],
+        [
+          280,
+          270,
+          372,
+          78
+        ],
+        [
+          408,
+          356,
+          109,
+          127
+        ],
+        [
+          207,
+          57,
+          452,
+          284
+        ],
+        [
+          206,
+          208,
+          367,
+          219
+        ],
+        [
+          64,
+          109,
+          403,
+          424
+        ],
+        [
+          243,
+          168,
+          160,
+          429
+        ],
+        [
+          202,
+          275,
+          334,
+          189
+        ],
+        [
+          153,
+          134,
+          324,
+          389
+        ],
+        [
+          400,
+          157,
+          197,
+          246
+        ],
+        [
+          423,
+          134,
+          102,
+          341
+        ],
+        [
+          243,
+          251,
+          214,
+          292
+        ],
+        [
+          466,
+          198,
+          95,
+          241
+        ],
+        [
+          180,
+          379,
+          83,
+          358
+        ]
+      ],
+      "known": [
+        "Computing",
+        "Internet",
+        "Rocketry",
+        "OrbitalYards",
+        "Habitats",
+        "SolarSwarm"
+      ],
+      "culture": [
+        {
+          "name": "Concord",
+          "weight_milli": 640
+        },
+        {
+          "name": "Frontier",
+          "weight_milli": 360
+        }
+      ],
+      "loyalty_milli": 930,
+      "founder": 1,
+      "founded_turn": 61
+    },
+    {
+      "id": 2,
+      "name": "Ares Reach",
+      "home": {
+        "kind": "Body",
+        "id": 3
+      },
+      "parent": 1,
+      "population": 18500000,
+      "millidex": 20100,
+      "alleles": [
+        [
+          396,
+          173,
+          137,
+          294
+        ],
+        [
+          187,
+          205,
+          224,
+          384
+        ],
+        [
+          188,
+          361,
+          164,
+          287
+        ],
+        [
+          340,
+          224,
+          118,
+          318
+        ],
+        [
+          405,
+          76,
+          126,
+          393
+        ],
+        [
+          295,
+          117,
+          191,
+          397
+        ],
+        [
+          390,
+          340,
+          94,
+          176
+        ],
+        [
+          380,
+          178,
+          227,
+          215
+        ],
+        [
+          59,
+          641,
+          99,
+          201
+        ],
+        [
+          447,
+          294,
+          123,
+          136
+        ],
+        [
+          489,
+          242,
+          82,
+          187
+        ],
+        [
+          327,
+          257,
+          59,
+          357
+        ],
+        [
+          131,
+          169,
+          275,
+          425
+        ],
+        [
+          282,
+          201,
+          270,
+          247
+        ],
+        [
+          51,
+          451,
+          104,
+          394
+        ],
+        [
+          163,
+          396,
+          96,
+          345
+        ]
+      ],
+      "known": [
+        "Computing",
+        "Rocketry",
+        "Habitats",
+        "Terraforming",
+        "Fusion"
+      ],
+      "culture": [
+        {
+          "name": "Frontier",
+          "weight_milli": 710
+        },
+        {
+          "name": "Concord",
+          "weight_milli": 290
+        }
+      ],
+      "loyalty_milli": 610,
+      "founder": 2,
+      "founded_turn": 188
+    },
+    {
+      "id": 3,
+      "name": "Ceres Yards",
+      "home": {
+        "kind": "Body",
+        "id": 4
+      },
+      "parent": 1,
+      "population": 960000,
+      "millidex": 18700,
+      "alleles": [
+        [
+          149,
+          347,
+          223,
+          281
+        ],
+        [
+          382,
+          352,
+          216,
+          50
+        ],
+        [
+          151,
+          215,
+          503,
+          131
+        ],
+        [
+          151,
+          162,
+          483,
+          204
+        ],
+        [
+          217,
+          306,
+          376,
+          101
+        ],
+        [
+          239,
+          224,
+          216,
+          321
+        ],
+        [
+          353,
+          234,
+          190,
+          223
+        ],
+        [
+          582,
+          193,
+          91,
+          134
+        ],
+        [
+          424,
+          153,
+          78,
+          345
+        ],
+        [
+          212,
+          254,
+          308,
+          226
+        ],
+        [
+          258,
+          193,
+          302,
+          247
+        ],
+        [
+          214,
+          325,
+          362,
+          99
+        ],
+        [
+          180,
+          310,
+          247,
+          263
+        ],
+        [
+          396,
+          137,
+          230,
+          237
+        ],
+        [
+          56,
+          287,
+          330,
+          327
+        ],
+        [
+          214,
+          369,
+          66,
+          351
+        ]
+      ],
+      "known": [
+        "Rocketry",
+        "OrbitalYards",
+        "SolarSwarm",
+        "Fusion"
+      ],
+      "culture": [
+        {
+          "name": "Free Yards",
+          "weight_milli": 820
+        },
+        {
+          "name": "Concord",
+          "weight_milli": 180
+        }
+      ],
+      "loyalty_milli": 140,
+      "founder": 3,
+      "founded_turn": 297
+    },
+    {
+      "id": 4,
+      "name": "Ganymede Deep",
+      "home": {
+        "kind": "Body",
+        "id": 7
+      },
+      "parent": 2,
+      "population": 310000,
+      "millidex": 17600,
+      "alleles": [
+        [
+          305,
+          113,
+          266,
+          316
+        ],
+        [
+          479,
+          235,
+          89,
+          197
+        ],
+        [
+          317,
+          271,
+          204,
+          208
+        ],
+        [
+          447,
+          195,
+          102,
+          256
+        ],
+        [
+          332,
+          241,
+          267,
+          160
+        ],
+        [
+          226,
+          302,
+          89,
+          383
+        ],
+        [
+          212,
+          484,
+          172,
+          132
+        ],
+        [
+          120,
+          337,
+          457,
+          86
+        ],
+        [
+          112,
+          221,
+          362,
+          305
+        ],
+        [
+          307,
+          210,
+          100,
+          383
+        ],
+        [
+          157,
+          272,
+          395,
+          176
+        ],
+        [
+          308,
+          278,
+          161,
+          253
+        ],
+        [
+          318,
+          159,
+          426,
+          97
+        ],
+        [
+          141,
+          298,
+          278,
+          283
+        ],
+        [
+          354,
+          238,
+          98,
+          310
+        ],
+        [
+          315,
+          253,
+          137,
+          295
+        ]
+      ],
+      "known": [
+        "Rocketry",
+        "Habitats",
+        "Cryosleep"
+      ],
+      "culture": [
+        {
+          "name": "Deep",
+          "weight_milli": 900
+        },
+        {
+          "name": "Frontier",
+          "weight_milli": 100
+        }
+      ],
+      "loyalty_milli": 480,
+      "founder": null,
+      "founded_turn": 655
+    }
+  ],
+  "heroes": [
+    {
+      "id": 1,
+      "name": "Ilse Karo-Venn",
+      "colony": 1,
+      "tier": 2,
+      "turn": 61,
+      "year": 173,
+      "deed": "flew the first crewed lander to the Moon's south pole and kept it alive through the long night",
+      "locus": "HARDY",
+      "allele": "Hh rare cold-tolerant",
+      "ancestor": {
+        "id": 112,
+        "name": "Karo"
+      }
+    },
+    {
+      "id": 2,
+      "name": "Tamsin Oduya",
+      "colony": 2,
+      "tier": 2,
+      "turn": 204,
+      "year": 316,
+      "deed": "turned back a failed Mars launch by hand and saved 40 crew",
+      "locus": "WARD",
+      "allele": "ww steady hands",
+      "ancestor": {
+        "id": 87,
+        "name": "Oduya"
+      }
+    },
+    {
+      "id": 3,
+      "name": "Brann Ilescu",
+      "colony": 3,
+      "tier": 2,
+      "turn": 411,
+      "year": 523,
+      "deed": "led the Ceres yards to secede over swarm shares",
+      "locus": "FIRE",
+      "allele": "ff hot temper",
+      "ancestor": {
+        "id": 64,
+        "name": "Ilescu"
+      }
+    },
+    {
+      "id": 4,
+      "name": "Mira Sol-Anan",
+      "colony": 1,
+      "tier": 2,
+      "turn": 702,
+      "year": 814,
+      "deed": "closed the first full ring of swarm collectors",
+      "locus": "TINKER",
+      "allele": "tt restless maker",
+      "ancestor": {
+        "id": 23,
+        "name": "Anan"
+      }
+    }
+  ],
+  "events": [
+    {
+      "id": 9101,
+      "turn": 836,
+      "year": 948.6,
+      "kind": "Launch",
+      "tier": 2,
+      "text": "Luna Concord launches a yard tug to the Belt.",
+      "colony": 1,
+      "hero": 4,
+      "body": 4,
+      "star": null
+    },
+    {
+      "id": 9102,
+      "turn": 839,
+      "year": 951.6,
+      "kind": "SwarmMilestone",
+      "tier": 2,
+      "text": "The swarm now catches a quarter of the Sun's light.",
+      "colony": 1,
+      "hero": null,
+      "body": 9,
+      "star": null
+    },
+    {
+      "id": 9103,
+      "turn": 840,
+      "year": 952.6,
+      "kind": "Secession",
+      "tier": 2,
+      "text": "Ceres Yards stops sending its swarm share home.",
+      "colony": 3,
+      "hero": 3,
+      "body": 4,
+      "star": null
+    }
+  ]
+}

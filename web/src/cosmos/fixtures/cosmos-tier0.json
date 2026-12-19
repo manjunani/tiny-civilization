@@ -1,0 +1,43 @@
+{
+  "phase": "Earth",
+  "tier": 0,
+  "turn": 0,
+  "turn_years": 0,
+  "year": 38.4,
+  "kardashev": {
+    "milli": 601,
+    "tier": 0,
+    "millidex": 12016,
+    "climber": "Humans",
+    "capped_by": null,
+    "sources": [
+      {
+        "kind": "Generator",
+        "millidex": 11950
+      },
+      {
+        "kind": "Wood",
+        "millidex": 10900
+      },
+      {
+        "kind": "Farm",
+        "millidex": 10600
+      },
+      {
+        "kind": "WindWater",
+        "millidex": 10300
+      },
+      {
+        "kind": "Food",
+        "millidex": 9900
+      }
+    ],
+    "next_gate": {
+      "name": "Singularity",
+      "progress_milli": 340
+    }
+  },
+  "colonies": [],
+  "heroes": [],
+  "events": []
+}

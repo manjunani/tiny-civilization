@@ -1,0 +1,237 @@
+.story-preview {
+  margin-left: auto;
+  align-self: center;
+  padding: 2px 8px;
+  border: 1px dashed var(--warn);
+  border-radius: 999px;
+  color: var(--warn);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.why-line {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--hud-text);
+}
+
+.why-line__label {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 6px;
+  border-radius: var(--radius-chip);
+  background: var(--hud-pressed);
+  color: var(--hud-text);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.gene-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.gene-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 2px 7px;
+  border: 1px solid var(--hud-border);
+  border-left-width: 3px;
+  border-radius: var(--radius-chip);
+  font-size: 11.5px;
+  line-height: 18px;
+  color: var(--hud-text);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.gene-chip--personality {
+  border-left-color: #60a5fa;
+}
+
+.gene-chip--policy {
+  border-left-color: #f5b83d;
+}
+
+.gene-chip--body {
+  border-left-color: #4ade80;
+}
+
+.gene-chip--marker {
+  border-left-color: #f472b6;
+}
+
+.gene-chip[data-rare="true"] {
+  border-color: var(--hud-gold);
+  box-shadow: 0 0 0 1px rgba(245, 184, 61, 0.35);
+}
+
+.gene-chip__locus {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--hud-muted);
+}
+
+.gene-chip__allele {
+  font-weight: 600;
+}
+
+.gene-chip__flag {
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--hud-gold);
+}
+
+.gene-chip__flag--carrier {
+  color: var(--hud-muted);
+}
+
+.pedigree {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pedigree__generation {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pedigree__people {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pedigree__person {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 110px;
+  padding: 6px 8px;
+  border: 1px solid var(--hud-border);
+  border-radius: var(--radius-input);
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 12px;
+}
+
+.pedigree__person[data-root="true"] {
+  border-color: var(--hud-accent);
+}
+
+.pedigree__person[data-carrier="true"] {
+  border-color: var(--hud-gold);
+  background: rgba(245, 184, 61, 0.12);
+}
+
+.pedigree__person[data-alive="false"] {
+  opacity: 0.75;
+}
+
+.pedigree__name {
+  font-weight: 600;
+  text-align: left;
+}
+
+.pedigree__meta {
+  font-size: 10.5px;
+  color: var(--hud-muted);
+}
+
+.pedigree__carrier {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.pedigree__carrier select,
+.gene-overlay__select {
+  max-width: 100%;
+  padding: 3px 6px;
+  border: 1px solid var(--hud-border);
+  border-radius: var(--radius-input);
+  background: var(--hud-bg-solid);
+  color: var(--hud-text);
+  font-size: 12px;
+}
+
+.hud-popover--signal {
+  width: min(420px, calc(100vw - 32px));
+  max-height: min(60vh, 520px);
+  overflow-y: auto;
+}
+
+.signal__intro,
+.signal__problem {
+  margin: 4px 0 8px;
+  font-size: 12px;
+  color: var(--hud-muted);
+}
+
+.signal__problem {
+  color: var(--hud-bad);
+}
+
+.signal__list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.signal__message {
+  padding: 8px 10px;
+  border: 1px solid var(--hud-border);
+  border-radius: var(--radius-input);
+}
+
+.signal__text {
+  margin: 4px 0;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--hud-text);
+}
+
+.signal__reply {
+  margin: 4px 0 0 10px;
+  padding-left: 8px;
+  border-left: 2px solid var(--hud-border);
+  font-size: 12px;
+  color: var(--hud-muted);
+  overflow-wrap: anywhere;
+}
+
+.signal__reply--page {
+  font-style: italic;
+  border-left-color: var(--hud-gold);
+}
+
+.signal__speaker {
+  font-weight: 600;
+  color: var(--hud-text);
+}
+
+.drawer .story-preview,
+.legend-panel .story-preview {
+  display: inline-block;
+  margin: 0 0 6px;
+  border-color: rgba(245, 184, 61, 0.7);
+  color: var(--hud-gold);
+}

@@ -1,0 +1,9 @@
+target/
+node_modules/
+dist/
+.DS_Store
+.env*
+target
+tools/earthgen/data/
+.claude/
+.vitest/

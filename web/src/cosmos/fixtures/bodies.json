@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "bodies": [
+    {
+      "id": 0,
+      "name": "Sun",
+      "kind": "Star",
+      "parent": null,
+      "orbit_micro_au": 0,
+      "period_hours": 0,
+      "phase_milli": 0,
+      "radius_km": 696340,
+      "gravity_milli": 27940
+    },
+    {
+      "id": 1,
+      "name": "Earth",
+      "kind": "Planet",
+      "parent": 0,
+      "orbit_micro_au": 1000000,
+      "period_hours": 8766,
+      "phase_milli": 0,
+      "radius_km": 6371,
+      "gravity_milli": 1000
+    },
+    {
+      "id": 2,
+      "name": "Moon",
+      "kind": "Moon",
+      "parent": 1,
+      "orbit_micro_au": 2570,
+      "period_hours": 656,
+      "phase_milli": 250,
+      "radius_km": 1737,
+      "gravity_milli": 166
+    },
+    {
+      "id": 3,
+      "name": "Mars",
+      "kind": "Planet",
+      "parent": 0,
+      "orbit_micro_au": 1523700,
+      "period_hours": 16488,
+      "phase_milli": 410,
+      "radius_km": 3390,
+      "gravity_milli": 379
+    },
+    {
+      "id": 4,
+      "name": "The Belt",
+      "kind": "Belt",
+      "parent": 0,
+      "orbit_micro_au": 2770000,
+      "period_hours": 40338,
+      "phase_milli": 120,
+      "radius_km": 470,
+      "gravity_milli": 28
+    },
+    {
+      "id": 5,
+      "name": "Jupiter",
+      "kind": "Planet",
+      "parent": 0,
+      "orbit_micro_au": 5203400,
+      "period_hours": 103928,
+      "phase_milli": 690,
+      "radius_km": 69911,
+      "gravity_milli": 2528
+    },
+    {
+      "id": 6,
+      "name": "Europa",
+      "kind": "Moon",
+      "parent": 5,
+      "orbit_micro_au": 4486,
+      "period_hours": 85,
+      "phase_milli": 30,
+      "radius_km": 1561,
+      "gravity_milli": 134
+    },
+    {
+      "id": 7,
+      "name": "Ganymede",
+      "kind": "Moon",
+      "parent": 5,
+      "orbit_micro_au": 7155,
+      "period_hours": 172,
+      "phase_milli": 540,
+      "radius_km": 2634,
+      "gravity_milli": 146
+    },
+    {
+      "id": 8,
+      "name": "Callisto",
+      "kind": "Moon",
+      "parent": 5,
+      "orbit_micro_au": 12585,
+      "period_hours": 401,
+      "phase_milli": 810,
+      "radius_km": 2410,
+      "gravity_milli": 126
+    },
+    {
+      "id": 9,
+      "name": "Sun swarm",
+      "kind": "Swarm",
+      "parent": 0,
+      "orbit_micro_au": 800000,
+      "period_hours": 6272,
+      "phase_milli": 0,
+      "radius_km": 0,
+      "gravity_milli": 0
+    }
+  ]
+}

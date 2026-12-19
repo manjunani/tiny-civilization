@@ -1,0 +1,56 @@
+[[land]]
+name = "Panama"
+points = [[9.6, -80.2], [9.0, -79.0], [8.4, -77.6]]
+
+[[land]]
+name = "Sinai"
+points = [[29.6, 32.4], [31.0, 32.4], [31.0, 34.0]]
+
+[[land]]
+name = "Central America"
+points = [[15.5, -88.5], [13.0, -86.5], [11.5, -85.0], [10.0, -84.0], [9.6, -80.2]]
+
+[[water]]
+name = "Red Sea"
+points = [[27.8, 33.9], [24.5, 36.0], [21.0, 38.0], [17.5, 40.0], [14.5, 42.2]]
+
+[[strait]]
+name = "Bab-el-Mandeb"
+points = [[12.8, 43.3]]
+
+[[strait]]
+name = "Bosphorus"
+points = [[41.1, 29.0]]
+
+[[strait]]
+name = "Gibraltar"
+points = [[35.95, -5.6]]
+
+[[strait]]
+name = "Channel"
+points = [[50.6, -4.5], [50.6, 2.5]]
+
+[[strait]]
+name = "Bering Strait"
+points = [[66.0, -169.4]]
+
+[[shallows]]
+name = "Beringia"
+south = 58.0
+north = 72.0
+west = 160.0
+east = -155.0
+
+[[shallows]]
+name = "Sunda"
+south = -8.5
+north = 6.5
+west = 99.0
+east = 119.0
+
+[[shallows]]
+name = "Doggerland"
+south = 50.0
+north = 56.0
+west = -2.0
+east = 9.0

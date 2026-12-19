@@ -1,0 +1,15 @@
+target
+web
+examples
+tools
+docs
+scripts
+.git
+.gitignore
+**/node_modules
+**/dist
+**/.DS_Store
+.env*
+*.md
+Dockerfile
+.dockerignore

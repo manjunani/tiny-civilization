@@ -1,0 +1,344 @@
+use std::time::Duration;
+
+use civ_core::{CRADLES, Cradle, MapKind};
+
+use crate::random;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Freedom,
+    Directive,
+}
+
+impl Mode {
+    pub fn parse(value: &str) -> Option<Mode> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "freedom" => Some(Mode::Freedom),
+            "directive" => Some(Mode::Directive),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Mode::Freedom => "Freedom",
+            Mode::Directive => "Directive",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Settings {
+    pub port: u16,
+    pub seed: u64,
+    pub ticks_per_second: u32,
+    pub max_agents: usize,
+    pub operator_token: Option<String>,
+    pub mode: Mode,
+    pub map: MapKind,
+    pub start: Option<Cradle>,
+    pub spectator_fps: u32,
+    pub public_url: String,
+    pub public_url_configured: bool,
+    pub idle_timeout: Duration,
+    pub acts_per_second: usize,
+    pub observes_per_second: usize,
+    pub max_spectators: usize,
+    pub joins_per_minute: u32,
+    pub join_burst: u32,
+    pub reads_per_second: u32,
+    pub read_burst: u32,
+    pub max_concurrent_requests: usize,
+    pub trusted_proxy_hops: usize,
+    pub agents_per_ip: usize,
+    pub spectators_per_ip: usize,
+    pub reads_per_ip_per_second: u32,
+    pub read_burst_per_ip: u32,
+    pub joins_per_ip_per_minute: u32,
+    pub join_burst_per_ip: u32,
+    pub operator_attempts_per_minute: u32,
+    pub operator_burst: u32,
+    pub request_timeout: Duration,
+    pub header_read_timeout: Duration,
+    pub idle_connection_timeout: Duration,
+    pub max_connections: usize,
+    pub ws_send_timeout: Duration,
+    pub ws_ping_interval: Duration,
+    pub stall_floor: Duration,
+    pub egress_budget_mb_per_day: u64,
+    pub spectator_idle: Duration,
+}
+
+pub const MIN_OPERATOR_TOKEN_LEN: usize = 32;
+pub const MAX_TRUSTED_PROXY_HOPS: usize = 8;
+pub const STALL_TICKS: u32 = 8;
+pub const MAX_TOKEN_LEN: usize = 256;
+pub const DEFAULT_EGRESS_BUDGET_MB_PER_DAY: u64 = 2048;
+pub const MAX_EGRESS_BUDGET_MB_PER_DAY: u64 = 1_048_576;
+pub const DEFAULT_MAX_SPECTATORS: usize = 30;
+pub const DEFAULT_SPECTATOR_IDLE_MINUTES: u64 = 15;
+
+impl Default for Settings {
+    fn default() -> Settings {
+        Settings {
+            port: 8787,
+            seed: 42,
+            ticks_per_second: 4,
+            max_agents: 24,
+            operator_token: None,
+            mode: Mode::Freedom,
+            map: MapKind::Earth,
+            start: None,
+            spectator_fps: 2,
+            public_url: "http://localhost:8787".to_string(),
+            public_url_configured: false,
+            idle_timeout: Duration::from_secs(600),
+            acts_per_second: 5,
+            observes_per_second: 10,
+            max_spectators: DEFAULT_MAX_SPECTATORS,
+            joins_per_minute: 6,
+            join_burst: 3,
+            reads_per_second: 100,
+            read_burst: 200,
+            max_concurrent_requests: 256,
+            trusted_proxy_hops: 0,
+            agents_per_ip: 3,
+            spectators_per_ip: 4,
+            reads_per_ip_per_second: 5,
+            read_burst_per_ip: 20,
+            joins_per_ip_per_minute: 2,
+            join_burst_per_ip: 2,
+            operator_attempts_per_minute: 3,
+            operator_burst: 3,
+            request_timeout: Duration::from_secs(10),
+            header_read_timeout: Duration::from_secs(10),
+            idle_connection_timeout: Duration::from_secs(75),
+            max_connections: 512,
+            ws_send_timeout: Duration::from_secs(5),
+            ws_ping_interval: Duration::from_secs(30),
+            stall_floor: Duration::from_secs(3),
+            egress_budget_mb_per_day: DEFAULT_EGRESS_BUDGET_MB_PER_DAY,
+            spectator_idle: Duration::from_secs(DEFAULT_SPECTATOR_IDLE_MINUTES * 60),
+        }
+    }
+}
+
+impl Settings {
+    pub fn from_env() -> Result<Settings, String> {
+        Settings::from_lookup(|key| std::env::var(key).ok())
+    }
+
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Settings, String> {
+        let defaults = Settings::default();
+        let port = parse_or("PORT", &lookup, defaults.port)?;
+        let seed = match lookup("SEED").filter(|value| !value.trim().is_empty()) {
+            Some(value) => value.trim().parse::<u64>().map_err(|_| format!("SEED must be an unsigned integer, got '{value}'"))?,
+            None => random::seed().map_err(|error| format!("could not read the OS RNG for a seed: {error}"))?,
+        };
+        let ticks_per_second = parse_or("TICKS_PER_SECOND", &lookup, defaults.ticks_per_second)?.clamp(1, 64);
+        let max_agents = parse_or("MAX_AGENTS", &lookup, defaults.max_agents)?.clamp(1, 256);
+        let spectator_fps = parse_or("SPECTATOR_FPS", &lookup, defaults.spectator_fps)?.clamp(1, 30);
+        let trusted_proxy_hops = parse_or("TRUSTED_PROXY_HOPS", &lookup, defaults.trusted_proxy_hops)?;
+        if trusted_proxy_hops > MAX_TRUSTED_PROXY_HOPS {
+            return Err(format!("TRUSTED_PROXY_HOPS must be 0 to {MAX_TRUSTED_PROXY_HOPS}, got {trusted_proxy_hops}"));
+        }
+        let max_connections = parse_or("MAX_CONNECTIONS", &lookup, defaults.max_connections)?.clamp(16, 65_536);
+        let max_spectators = parse_or("MAX_SPECTATORS", &lookup, defaults.max_spectators)?.clamp(1, 10_000);
+        let egress_budget_mb_per_day = parse_or("EGRESS_BUDGET_MB_PER_DAY", &lookup, defaults.egress_budget_mb_per_day)?;
+        if !(1..=MAX_EGRESS_BUDGET_MB_PER_DAY).contains(&egress_budget_mb_per_day) {
+            return Err(format!(
+                "EGRESS_BUDGET_MB_PER_DAY must be 1 to {MAX_EGRESS_BUDGET_MB_PER_DAY}, got {egress_budget_mb_per_day}"
+            ));
+        }
+        let idle_minutes = parse_or("SPECTATOR_IDLE_MINUTES", &lookup, DEFAULT_SPECTATOR_IDLE_MINUTES)?.clamp(1, 24 * 60);
+        let mode = match lookup("MODE").filter(|value| !value.trim().is_empty()) {
+            Some(value) => Mode::parse(&value).ok_or_else(|| format!("MODE must be Freedom or Directive, got '{value}'"))?,
+            None => defaults.mode,
+        };
+        let map = match lookup("MAP").filter(|value| !value.trim().is_empty()) {
+            Some(value) => parse_map(&value).ok_or_else(|| format!("MAP must be Earth or Island, got '{value}'"))?,
+            None => defaults.map,
+        };
+        let start = match lookup("START").filter(|value| !value.trim().is_empty()) {
+            Some(value) => Some(parse_cradle(&value).ok_or_else(|| {
+                let names: Vec<String> = CRADLES.iter().map(|c| format!("{c:?}")).collect();
+                format!("START must be one of {}, got '{value}'", names.join(", "))
+            })?),
+            None => None,
+        };
+        if start.is_some() && map != MapKind::Earth {
+            return Err("START only applies to MAP=Earth".to_string());
+        }
+        let operator_token = match lookup("OPERATOR_TOKEN").map(|value| value.trim().to_string()).filter(|value| !value.is_empty()) {
+            Some(token) if token.len() < MIN_OPERATOR_TOKEN_LEN => {
+                return Err(format!(
+                    "OPERATOR_TOKEN must be at least {MIN_OPERATOR_TOKEN_LEN} random characters, for example the output of `openssl rand -hex 32`"
+                ));
+            }
+            Some(token) if token.len() > MAX_TOKEN_LEN => {
+                return Err(format!(
+                    "OPERATOR_TOKEN is {} characters; it must be at most {MAX_TOKEN_LEN}, the longest bearer token the server accepts",
+                    token.len()
+                ));
+            }
+            other => other,
+        };
+        let configured_url = lookup("PUBLIC_URL")
+            .map(|value| value.trim().trim_end_matches('/').to_string())
+            .filter(|value| !value.is_empty());
+        let public_url_configured = configured_url.is_some();
+        let public_url = configured_url.unwrap_or_else(|| format!("http://localhost:{port}"));
+        Ok(Settings {
+            port,
+            seed,
+            ticks_per_second,
+            max_agents,
+            operator_token,
+            mode,
+            map,
+            start,
+            spectator_fps,
+            public_url,
+            public_url_configured,
+            trusted_proxy_hops,
+            max_connections,
+            max_spectators,
+            egress_budget_mb_per_day,
+            spectator_idle: Duration::from_secs(idle_minutes * 60),
+            ..defaults
+        })
+    }
+
+    pub fn stall_after(&self) -> Duration {
+        (self.tick_period() * STALL_TICKS).max(self.stall_floor)
+    }
+
+    pub fn tick_period(&self) -> Duration {
+        Duration::from_secs_f64(1.0 / f64::from(self.ticks_per_second))
+    }
+
+    pub fn broadcast_period(&self) -> Duration {
+        Duration::from_secs_f64(1.0 / f64::from(self.spectator_fps))
+    }
+
+    pub fn egress_budget_bytes(&self) -> u64 {
+        self.egress_budget_mb_per_day.saturating_mul(crate::budget::MEBIBYTE)
+    }
+
+    pub fn sweep_period(&self) -> Duration {
+        (self.idle_timeout / 2).clamp(Duration::from_millis(10), Duration::from_secs(1))
+    }
+}
+
+fn normalized(value: &str) -> String {
+    value.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase()
+}
+
+pub fn parse_map(value: &str) -> Option<MapKind> {
+    match normalized(value).as_str() {
+        "earth" => Some(MapKind::Earth),
+        "island" => Some(MapKind::Island),
+        _ => None,
+    }
+}
+
+pub fn parse_cradle(value: &str) -> Option<Cradle> {
+    let wanted = normalized(value);
+    CRADLES.iter().copied().find(|cradle| normalized(&format!("{cradle:?}")) == wanted)
+}
+
+pub fn map_label(settings: &Settings) -> String {
+    match (settings.map, settings.start) {
+        (MapKind::Earth, Some(start)) => format!("Earth (start {start:?})"),
+        (MapKind::Earth, None) => "Earth (start EastAfrica)".to_string(),
+        (MapKind::Island, _) => "Island".to_string(),
+    }
+}
+
+fn parse_or<T: std::str::FromStr>(key: &str, lookup: &impl Fn(&str) -> Option<String>, default: T) -> Result<T, String> {
+    match lookup(key).filter(|value| !value.trim().is_empty()) {
+        Some(value) => value.trim().parse::<T>().map_err(|_| format!("{key} has an invalid value '{value}'")),
+        None => Ok(default),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn from(pairs: &[(&str, &str)]) -> Result<Settings, String> {
+        let pairs: Vec<(String, String)> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        Settings::from_lookup(|key| pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()))
+    }
+
+    #[test]
+    fn operator_token_length_is_bounded_on_both_sides() {
+        assert!(from(&[("SEED", "1"), ("OPERATOR_TOKEN", "short")]).unwrap_err().contains("at least"));
+        let error = from(&[("SEED", "1"), ("OPERATOR_TOKEN", &"y".repeat(31))]).unwrap_err();
+        assert!(error.contains("at least 32"), "{error}");
+        assert!(from(&[("SEED", "1"), ("OPERATOR_TOKEN", &"y".repeat(32))]).is_ok());
+        let long = "x".repeat(MAX_TOKEN_LEN + 1);
+        let error = from(&[("SEED", "1"), ("OPERATOR_TOKEN", &long)]).unwrap_err();
+        assert!(error.contains("at most 256"), "{error}");
+        let fits = "x".repeat(MAX_TOKEN_LEN);
+        assert_eq!(from(&[("SEED", "1"), ("OPERATOR_TOKEN", &fits)]).unwrap().operator_token, Some(fits));
+    }
+
+    #[test]
+    fn map_defaults_to_earth_and_start_is_checked() {
+        let unset = from(&[("SEED", "1")]).unwrap();
+        assert_eq!(unset.map, MapKind::Earth);
+        assert_eq!(unset.start, None);
+        let island = from(&[("SEED", "1"), ("MAP", "island")]).unwrap();
+        assert_eq!(island.map, MapKind::Island);
+        let nile = from(&[("SEED", "1"), ("START", "nile")]).unwrap();
+        assert_eq!(nile.start, Some(Cradle::Nile));
+        assert_eq!(from(&[("SEED", "1"), ("START", "east_africa")]).unwrap().start, Some(Cradle::EastAfrica));
+        assert!(from(&[("SEED", "1"), ("MAP", "mars")]).unwrap_err().contains("MAP"));
+        assert!(from(&[("SEED", "1"), ("START", "Atlantis")]).unwrap_err().contains("YellowRiver"));
+        assert!(from(&[("SEED", "1"), ("MAP", "Island"), ("START", "Nile")]).unwrap_err().contains("Earth"));
+    }
+
+    #[test]
+    fn trusted_proxy_hops_default_to_none_and_are_bounded() {
+        assert_eq!(from(&[("SEED", "1")]).unwrap().trusted_proxy_hops, 0);
+        assert_eq!(from(&[("SEED", "1"), ("TRUSTED_PROXY_HOPS", "1")]).unwrap().trusted_proxy_hops, 1);
+        assert!(from(&[("SEED", "1"), ("TRUSTED_PROXY_HOPS", "9")]).unwrap_err().contains("TRUSTED_PROXY_HOPS"));
+        assert!(from(&[("SEED", "1"), ("TRUSTED_PROXY_HOPS", "-1")]).is_err());
+    }
+
+    #[test]
+    fn a_stall_is_a_few_ticks_but_never_under_the_floor() {
+        let slow = Settings { ticks_per_second: 1, ..Settings::default() };
+        assert_eq!(slow.stall_after(), Duration::from_secs(8));
+        let fast = Settings { ticks_per_second: 40, ..Settings::default() };
+        assert_eq!(fast.stall_after(), Duration::from_secs(3));
+    }
+
+    #[test]
+    fn cost_guards_have_safe_defaults_and_read_the_environment() {
+        let unset = from(&[("SEED", "1")]).unwrap();
+        assert_eq!(unset.max_spectators, 30);
+        assert_eq!(unset.egress_budget_mb_per_day, 2048);
+        assert_eq!(unset.egress_budget_bytes(), 2048 * 1024 * 1024);
+        assert_eq!(unset.spectator_idle, Duration::from_secs(15 * 60));
+        let set = from(&[("SEED", "1"), ("MAX_SPECTATORS", "5"), ("EGRESS_BUDGET_MB_PER_DAY", "100"), ("SPECTATOR_IDLE_MINUTES", "3")]).unwrap();
+        assert_eq!(set.max_spectators, 5);
+        assert_eq!(set.egress_budget_bytes(), 100 * 1024 * 1024);
+        assert_eq!(set.spectator_idle, Duration::from_secs(180));
+        assert!(from(&[("SEED", "1"), ("EGRESS_BUDGET_MB_PER_DAY", "0")]).unwrap_err().contains("EGRESS_BUDGET_MB_PER_DAY"));
+        assert!(from(&[("SEED", "1"), ("EGRESS_BUDGET_MB_PER_DAY", "lots")]).is_err());
+        assert_eq!(from(&[("SEED", "1"), ("MAX_SPECTATORS", "0")]).unwrap().max_spectators, 1);
+        assert_eq!(from(&[("SEED", "1"), ("SPECTATOR_IDLE_MINUTES", "0")]).unwrap().spectator_idle, Duration::from_secs(60));
+    }
+
+    #[test]
+    fn public_url_is_marked_when_configured() {
+        let unset = from(&[("SEED", "1")]).unwrap();
+        assert!(!unset.public_url_configured);
+        assert_eq!(unset.public_url, "http://localhost:8787");
+        let set = from(&[("SEED", "1"), ("PUBLIC_URL", "https://civ.example.org/")]).unwrap();
+        assert!(set.public_url_configured);
+        assert_eq!(set.public_url, "https://civ.example.org");
+    }
+}

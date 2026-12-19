@@ -1,0 +1,98 @@
+{
+  "phase": "Earth",
+  "tier": 1,
+  "turn": 0,
+  "turn_years": 0,
+  "year": 112.6,
+  "kardashev": {
+    "milli": 1004,
+    "tier": 1,
+    "millidex": 16045,
+    "climber": "Concord",
+    "capped_by": null,
+    "sources": [
+      {
+        "kind": "Machine",
+        "millidex": 15800
+      },
+      {
+        "kind": "Grid",
+        "millidex": 15600
+      },
+      {
+        "kind": "Mirrors",
+        "millidex": 14900
+      },
+      {
+        "kind": "Generator",
+        "millidex": 13200
+      },
+      {
+        "kind": "Farm",
+        "millidex": 11100
+      }
+    ],
+    "next_gate": {
+      "name": "EnterEons",
+      "progress_milli": 450
+    }
+  },
+  "planet": {
+    "detail": "full",
+    "population": 7900000000,
+    "grid_share_milli": 820,
+    "clean_milli": 640,
+    "carbon_ppm": 415,
+    "warming_milli_c": 1300,
+    "flooded_tiles": 6,
+    "mirrors": 12,
+    "links": [
+      {
+        "a": 0,
+        "b": 1,
+        "kind": "Tower"
+      },
+      {
+        "a": 1,
+        "b": 2,
+        "kind": "Relay"
+      },
+      {
+        "a": 0,
+        "b": 3,
+        "kind": "Grid"
+      },
+      {
+        "a": 3,
+        "b": 4,
+        "kind": "Tower"
+      },
+      {
+        "a": 2,
+        "b": 5,
+        "kind": "Grid"
+      },
+      {
+        "a": 4,
+        "b": 6,
+        "kind": "Relay"
+      }
+    ]
+  },
+  "colonies": [],
+  "heroes": [],
+  "events": [
+    {
+      "id": 9001,
+      "turn": 0,
+      "year": 112.6,
+      "kind": "TypeReached",
+      "tier": 1,
+      "text": "The grid now carries the whole planet's power. Type I.",
+      "colony": null,
+      "hero": null,
+      "body": null,
+      "star": null
+    }
+  ]
+}
