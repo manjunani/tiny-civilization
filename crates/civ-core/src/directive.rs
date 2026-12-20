@@ -55,9 +55,9 @@ pub(crate) const PARTY_TARGET_TICKS: u64 = 30 * 24;
 impl Directive {
     pub(crate) fn describe(&self) -> String {
         match self {
-            Directive::BuildHouses { count } => format!("build {count} houses"),
+            Directive::BuildHouses { count } => format!("build {}", crate::text::count(*count, "house", "houses")),
             Directive::StockpileFood { amount } => format!("stockpile {amount} food"),
-            Directive::Research { tech } => format!("research {tech:?}"),
+            Directive::Research { tech } => format!("research {}", crate::text::humanize_debug(tech)),
             Directive::Grow { population } => format!("grow to {population} people"),
             Directive::Settle { x, y } => format!("settle the land near ({x}, {y})"),
             Directive::Explore => "explore the world".to_string(),

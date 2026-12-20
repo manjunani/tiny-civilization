@@ -17,6 +17,7 @@ pub(crate) const AGENT_IDLE_FALLBACK: u64 = 48;
 pub(crate) const MEETING_WAIT: u16 = 24;
 
 const HOLD_BONUS: f32 = 12.0;
+const FESTIVAL_SOCIAL: f32 = 20.0;
 const NIGHT_REST_BONUS: f32 = 30.0;
 const NIGHT_REST_BELOW: f32 = 95.0;
 const DAWN_HOUR: u64 = 5;
@@ -135,6 +136,7 @@ pub(crate) struct SettlementInfo {
     pub stone: u32,
     pub rule: Option<Rule>,
     pub food_capacity: u32,
+    pub festive: bool,
 }
 
 pub(crate) fn settlement_infos(world: &World) -> Vec<SettlementInfo> {
@@ -171,6 +173,7 @@ pub(crate) fn settlement_infos(world: &World) -> Vec<SettlementInfo> {
                 stone: s.stone,
                 rule: s.rule,
                 food_capacity: crate::settlement::food_capacity(world, s.id, members),
+                festive: crate::culture::festive(world, s),
             }
         })
         .collect()
@@ -461,6 +464,9 @@ fn score_options(world: &World, info: Option<&SettlementInfo>, index: usize, bia
         if bias.grow || bias.peace {
             social += 12.0;
         }
+        if info.is_some_and(|s| s.festive) {
+            social += FESTIVAL_SOCIAL;
+        }
         options.push((social, Choice::Socialise));
     }
     if bias.research && adult && hunger < 60.0 {
@@ -580,7 +586,10 @@ pub(crate) fn plan_forage(world: &World, pathfinder: &mut Pathfinder, index: usi
     let c = &world.citizens[index];
     let limit = if c.occupation == Occupation::Child { 250 } else { SEARCH_WIDE };
     let grid = &world.grid;
-    let (idx, path) = pathfinder.search(grid, c.position(), limit, |idx| grid.tiles[idx].food >= 2)?;
+    let taboo = crate::culture::taboo_for(world, index);
+    let (idx, path) = pathfinder.search(grid, c.position(), limit, |idx| {
+        grid.tiles[idx].food >= 2 && taboo.is_none_or(|taboo| crate::culture::source_of(grid, idx) != Some(taboo))
+    })?;
     Some(Plan::walk(Goal::Gather, grid.xy(idx), path).want(want))
 }
 
@@ -999,6 +1008,21 @@ fn gatherer_flow(world: &mut World, pathfinder: &mut Pathfinder, info: Option<&S
     })
 }
 
+fn herd_flow(world: &mut World, pathfinder: &mut Pathfinder, info: Option<&SettlementInfo>, index: usize, bias: &CitizenBias) -> Option<Plan> {
+    let start = world.citizens[index].position();
+    let far = crate::herds::herd_for(world, index).filter(|herd| crate::citizen::chebyshev(*herd, start) > 4);
+    let full = world.citizens[index].inventory.food >= 14;
+    match far {
+        Some(herd) if !full => {
+            let target = world.nearest_walkable_from(start, herd, pathfinder.can_sail).filter(|t| *t != start);
+            target
+                .and_then(|target| pathfinder.path_to(&world.grid, start, target, SEARCH_LONG).map(|path| Plan::walk(Goal::Wander, target, path)))
+                .or_else(|| gatherer_flow(world, pathfinder, info, index, bias))
+        }
+        _ => gatherer_flow(world, pathfinder, info, index, bias),
+    }
+}
+
 fn woodcutter_flow(world: &mut World, pathfinder: &mut Pathfinder, info: Option<&SettlementInfo>, index: usize) -> Option<Plan> {
     let wood = world.citizens[index].inventory.wood;
     deposit_or(world, pathfinder, info, index, wood >= 20, |world, pathfinder| plan_chop(world, pathfinder, index, 20))
@@ -1111,6 +1135,30 @@ fn plan_work(world: &mut World, pathfinder: &mut Pathfinder, info: Option<&Settl
             }
         }
         Occupation::Miner => miner_flow(world, pathfinder, info, index),
+        Occupation::Translator => {
+            if roll < 0.4 {
+                plan_socialise(world, pathfinder, index, None).or_else(|| gatherer_flow(world, pathfinder, info, index, bias))
+            } else {
+                gatherer_flow(world, pathfinder, info, index, bias)
+            }
+        }
+        Occupation::Priest | Occupation::Bard => {
+            if roll < 0.45 {
+                plan_socialise(world, pathfinder, index, None).or_else(|| gatherer_flow(world, pathfinder, info, index, bias))
+            } else if roll < 0.6 {
+                plan_teach(world, pathfinder, index, None, None).or_else(|| gatherer_flow(world, pathfinder, info, index, bias))
+            } else {
+                gatherer_flow(world, pathfinder, info, index, bias)
+            }
+        }
+        Occupation::Merchant => {
+            if roll < 0.3 {
+                plan_socialise(world, pathfinder, index, None).or_else(|| gatherer_flow(world, pathfinder, info, index, bias))
+            } else {
+                gatherer_flow(world, pathfinder, info, index, bias)
+            }
+        }
+        Occupation::Herder => herd_flow(world, pathfinder, info, index, bias),
         Occupation::Builder => builder_flow(world, pathfinder, info, index, bias, false),
         Occupation::Gatherer => {
             if world.citizens[index].home.is_none() && info.is_none() {

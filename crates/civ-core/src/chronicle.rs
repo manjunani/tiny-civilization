@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::events::EraSummary;
 use crate::tech::{Era, Tech};
+use crate::text::count;
 use crate::world::World;
 
 pub(crate) const CHRONICLE_CAPACITY: usize = 300;
@@ -14,6 +15,61 @@ pub struct ChronicleEntry {
     pub era: Era,
     pub title: String,
     pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Recap {
+    pub tick: u64,
+    pub year: u64,
+    pub lines: Vec<String>,
+}
+
+pub(crate) fn listed(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [only] => only.clone(),
+        [first, second] => format!("{first} and {second}"),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+pub(crate) fn recap(world: &World) -> Recap {
+    let tpy = u64::from(world.config.ticks_per_year).max(1);
+    let year = world.tick / tpy + 1;
+    let people = count(u64::from(world.living_count()), "citizen", "citizens");
+    let names: Vec<String> = world.settlements.iter().map(|s| s.name.clone()).collect();
+    let place = match names.len() {
+        0 => "with no settlement yet".to_string(),
+        1..=3 => format!("in {}", listed(&names)),
+        many => format!("in {} settlements", many),
+    };
+    let first = format!("Year {year}, {}: {people} {place}.", world.tech.era().label());
+    let notable = world
+        .chronicle
+        .entries
+        .iter()
+        .rev()
+        .find(|entry| !entry.title.starts_with("Year ") && entry.title != "The beginning");
+    let second = match crate::story::recap_line(world) {
+        Some(line) => line,
+        None => match notable {
+        Some(entry) => format!("Year {}: {}.", entry.tick / tpy + 1, entry.title.trim_end_matches('.')),
+        None => "No great events yet; the first people are still finding their feet.".to_string(),
+        },
+    };
+    let rung = world.ladder.rung;
+    let third = if let Some(escaped) = world.ladder.escape_tick {
+        format!("The civilization escaped the box in Year {}.", escaped / tpy + 1)
+    } else if rung == 0 {
+        format!("Escape Ladder: no rung yet; {} comes first.", crate::ladder::RUNG_NAMES[1])
+    } else {
+        let name = crate::ladder::RUNG_NAMES[usize::from(rung)];
+        match crate::ladder::RUNG_NAMES.get(usize::from(rung) + 1) {
+            Some(next) => format!("Escape Ladder: rung {rung} of 6, {name}; next is {next}."),
+            None => format!("Escape Ladder: rung {rung} of 6, {name}, the last rung."),
+        }
+    };
+    Recap { tick: world.tick, year, lines: vec![first, second, third] }
 }
 
 #[derive(Clone, Debug)]
@@ -117,11 +173,17 @@ pub(crate) fn close_era(world: &mut World, next: Era) -> EraSummary {
 }
 
 pub(crate) fn summary_text(summary: &EraSummary) -> String {
-    let techs: Vec<String> = summary.technologies.iter().map(|t| format!("{t:?}")).collect();
+    let techs: Vec<String> = summary.technologies.iter().map(crate::text::humanize_debug).collect();
     let learned = if techs.is_empty() { "nothing new".to_string() } else { techs.join(", ") };
     format!(
-        "The {:?} age lasted {} years: population peaked at {}, {} births, {} deaths, {} settlements standing; learned {}.",
-        summary.era, summary.years, summary.population_peak, summary.births, summary.deaths, summary.settlements, learned
+        "The {} lasted {}: population peaked at {}, {}, {}, {} standing; learned {}.",
+        summary.era.label(),
+        count(summary.years, "year", "years"),
+        summary.population_peak,
+        count(summary.births, "birth", "births"),
+        count(summary.deaths, "death", "deaths"),
+        count(summary.settlements, "settlement", "settlements"),
+        learned
     )
 }
 
@@ -140,13 +202,13 @@ pub(crate) fn update(world: &mut World) {
     world.era_tracker.year_births = world.births;
     world.era_tracker.year_deaths = world.deaths;
     let text = format!(
-        "Population {}, {} settlements, {} technologies, escape rung {}, {} births and {} deaths this year.",
+        "Population {}, {}, {}, escape rung {}, {} and {} this year.",
         population,
-        world.settlements.len(),
-        world.tech.known.len(),
+        count(world.settlements.len() as u64, "settlement", "settlements"),
+        count(world.tech.known.len() as u64, "technology", "technologies"),
         world.ladder.rung,
-        births,
-        deaths
+        count(births, "birth", "births"),
+        count(deaths, "death", "deaths")
     );
     record(world, format!("Year {year}"), text);
 }

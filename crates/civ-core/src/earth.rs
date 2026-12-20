@@ -110,6 +110,11 @@ pub(crate) fn start_plan(start: Option<Cradle>, scenario: Option<ScenarioKind>) 
             areas: vec![Area::new(220, 58, 223, 61), Area::new(227, 68, 231, 71)],
             label: "the Andean coast and highlands",
         },
+        Some(ScenarioKind::IndusFloods) => cradle(Cradle::Indus),
+        Some(ScenarioKind::AndesHeights) => cradle(Cradle::Andes),
+        Some(ScenarioKind::IslandSeafarers) | Some(ScenarioKind::StatueIsland) => cradle(Cradle::NewGuinea),
+        Some(ScenarioKind::TwoRivers) => cradle(Cradle::TwoRivers),
+        Some(ScenarioKind::BronzeCollapse) => cradle(Cradle::Nile),
         None => cradle(start.unwrap_or(Cradle::EastAfrica)),
     }
 }

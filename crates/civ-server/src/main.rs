@@ -56,11 +56,27 @@ async fn main() -> ExitCode {
         settings.max_spectators,
         settings.spectator_idle.as_secs() / 60
     );
+    eprintln!(
+        "civ-server: agents doze after {} min quiet and keep their token {} h; act answers within {} ms; \
+         egress usage is logged every {} min",
+        settings.idle_timeout.as_secs() / 60,
+        settings.dormant_ttl.as_secs() / 3600,
+        settings.act_wait.as_millis(),
+        civ_server::sim::REPORT_PERIOD.as_secs() / 60
+    );
     if !settings.public_url_configured {
         eprintln!(
             "civ-server: warning: PUBLIC_URL is not set, so /join.txt and the banner point agents at {}. \
              Set PUBLIC_URL to the address agents and spectators use, for example https://civ.example.org",
             settings.public_url
+        );
+    }
+    if !settings.passport_key_configured {
+        eprintln!(
+            "civ-server: warning: PASSPORT_KEY is not set, so passports are signed with a random key that changes on every \
+             restart and every passport issued before a restart stops verifying. Set PASSPORT_KEY to at least \
+             {} characters, for example the output of `openssl rand -hex 32`",
+            civ_server::settings::MIN_PASSPORT_KEY_LEN
         );
     }
     let server = Server::start(settings);

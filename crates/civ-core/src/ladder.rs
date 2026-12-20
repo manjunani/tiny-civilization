@@ -452,10 +452,11 @@ fn projects(world: &mut World) {
         let name = settlement.name.clone();
         let kind = building_kind(project.kind);
         world.place_building(kind, site, Some(id));
-        let text = format!("{name} raised a {kind:?}");
-        world.log(EventKind::Built, text, Vec::new(), site);
+        let label = crate::text::humanize_debug(&kind);
+        let text = format!("{name} raised a {}", label.to_lowercase());
+        world.log(EventKind::Built, text.clone(), Vec::new(), site);
         if kind != BuildingKind::Tower {
-            chronicle::record(world, format!("{kind:?} in {name}"), format!("{name} raised a {kind:?}"));
+            chronicle::record(world, format!("{label} in {name}"), text);
         }
     }
 }

@@ -84,8 +84,8 @@ fn run(config: Config) -> Outcome {
         .filter(|e| {
             e.title.starts_with("The civilization entered")
                 || e.title.starts_with("Plague")
-                || e.title.starts_with("CropFailure")
-                || e.title.starts_with("HardWinter")
+                || e.title.starts_with("Crop failure")
+                || e.title.starts_with("Hard winter")
                 || e.title.starts_with("Schism")
                 || (e.title.ends_with(" lost") && !e.title.starts_with("Rung"))
         })

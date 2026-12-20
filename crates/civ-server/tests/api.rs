@@ -111,15 +111,35 @@ async fn join_observe_act_leave() {
     assert_eq!(observation["me"]["skills"]["farming"], json!(60));
     assert_eq!(observation["me"]["id"], receipt["citizen_id"]);
 
+    assert!(observation["valid_actions"].as_array().unwrap().iter().any(|option| option["action"] == json!("Farm")));
+    assert_eq!(observation["idle_seconds_left"], json!(settings().idle_timeout.as_secs()));
+    assert!(observation.get("last_action_result").is_some());
+
     let acted = send(&app, Method::POST, "/api/agents/act", Some(&token), Some(json!({ "type": "Gather" }))).await;
     assert_eq!(acted.status, StatusCode::OK, "{}", acted.text);
-    assert_eq!(acted.json(), json!({ "ok": true }));
+    let acted = acted.json();
+    assert_eq!(acted["ok"], json!(true));
+    assert_eq!(acted["status"], acted["last_action_result"]["status"]);
+    assert!(["started", "failed"].contains(&acted["status"].as_str().unwrap()), "{acted}");
+    assert!(acted["action_id"].is_u64() && acted["tick"].is_u64() && acted["idle_seconds_left"].is_u64());
+    assert_eq!(acted["last_action_result"]["action"], json!("Gather"));
 
     let said = send(&app, Method::POST, "/api/agents/act", Some(&token), Some(json!({ "type": "Say", "text": "hello\u{0007} all" }))).await;
     assert_eq!(said.status, StatusCode::OK, "{}", said.text);
+    assert_eq!(said.json()["status"], json!("started"));
+    let last = send(&app, Method::GET, "/api/agents/me/last-action", Some(&token), None).await.json();
+    assert_eq!(last["last_action_result"]["action"], json!("Say"));
+    assert_eq!(last["last_action_result"]["status"], json!("started"));
 
     let bad = send(&app, Method::POST, "/api/agents/act", Some(&token), Some(json!({ "type": "Hack" }))).await;
     assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    let wrong_field = send(&app, Method::POST, "/api/agents/act", Some(&token), Some(json!({ "action": "Say", "text": "hi" }))).await;
+    assert_eq!(wrong_field.status, StatusCode::BAD_REQUEST);
+    let wrong_field = wrong_field.json();
+    assert!(wrong_field["error"].as_str().unwrap().contains("missing field `type`"), "{wrong_field}");
+    assert!(wrong_field["error"].as_str().unwrap().contains("/api/agents/schema"));
+    assert!(wrong_field["tick"].is_u64() && wrong_field["idle_seconds_left"].is_u64());
+    assert_eq!(wrong_field["last_action_result"]["action"], json!("Say"));
 
     let health = send(&app, Method::GET, "/health", None, None).await.json();
     assert_eq!(health["ok"], json!(true));
@@ -310,6 +330,23 @@ async fn bad_join_bodies_are_400() {
 }
 
 #[tokio::test]
+async fn last_action_shares_a_per_second_window() {
+    let server = Server::start(Settings { observes_per_second: 3, ..settings() });
+    let app = server.router();
+    let token = join(&app, "Peeker").await["token"].as_str().unwrap().to_string();
+    for _ in 0..3 {
+        let reply = send(&app, Method::GET, "/api/agents/me/last-action", Some(&token), None).await;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.text);
+    }
+    let limited = send(&app, Method::GET, "/api/agents/me/last-action", Some(&token), None).await;
+    assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS, "{}", limited.text);
+    let refused = send(&app, Method::POST, "/api/agents/act", Some(&token), Some(json!({ "type": "Fly" }))).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "an invalid act is still refused while the window is full");
+    assert!(refused.json()["tick"].is_number(), "{}", refused.text);
+    server.stop();
+}
+
+#[tokio::test]
 async fn act_rate_limit_is_429() {
     let server = Server::start(settings());
     let app = server.router();
@@ -399,8 +436,14 @@ async fn agent_list_never_contains_tokens() {
     let second = join(&app, "Beta").await;
     let reply = send(&app, Method::GET, "/api/agents", None, None).await;
     assert_eq!(reply.status, StatusCode::OK);
-    let list = reply.json();
+    let view = reply.json();
+    assert_eq!(view["active"], json!(2));
+    assert_eq!(view["dormant"], json!(0));
+    assert_eq!(view["history"]["ever_joined"], json!(2));
+    assert_eq!(view["history"]["last_left_year"], Value::Null);
+    let list = &view["present"];
     assert_eq!(list.as_array().unwrap().len(), 2);
+    assert_eq!(list[0]["state"], json!("active"));
     assert_eq!(list[0]["name"], json!("Alpha"));
     assert_eq!(list[0]["citizen_id"], first["citizen_id"]);
     assert!(list[0]["joined_tick"].is_u64());
@@ -445,13 +488,214 @@ async fn oversized_bodies_are_rejected() {
 }
 
 #[tokio::test]
-async fn idle_agents_time_out() {
+async fn idle_agents_doze_and_wake_with_the_same_citizen() {
     let server = Server::start(Settings { idle_timeout: Duration::from_millis(150), ..settings() });
     let app = server.router();
-    let token = join(&app, "Sleepy").await["token"].as_str().unwrap().to_string();
+    let receipt = join(&app, "Sleepy").await;
+    let token = receipt["token"].as_str().unwrap().to_string();
     tokio::time::sleep(Duration::from_millis(500)).await;
+    let view = send(&app, Method::GET, "/api/agents", None, None).await.json();
+    assert_eq!(view["present"][0]["state"], json!("dormant"), "{view}");
+    assert_eq!(view["present"][0]["name"], json!("Sleepy"));
+    assert_eq!(send(&app, Method::GET, "/health", None, None).await.json()["agents"], json!(0));
+    let back = send(&app, Method::GET, "/api/agents/observe", Some(&token), None).await;
+    assert_eq!(back.status, StatusCode::OK, "{}", back.text);
+    let back = back.json();
+    assert!(back["notice"].as_str().unwrap().contains("welcome back"), "{back}");
+    assert_eq!(back["me"]["id"], receipt["citizen_id"]);
+    assert_eq!(back["dormant"], json!(false));
+    let view = send(&app, Method::GET, "/api/agents", None, None).await.json();
+    assert_eq!(view["present"][0]["state"], json!("active"));
+    server.stop();
+}
+
+#[tokio::test]
+async fn a_dormant_token_expires_and_the_world_keeps_an_anonymous_history() {
+    let server = Server::start(Settings { idle_timeout: Duration::from_millis(100), dormant_ttl: Duration::from_millis(200), ..settings() });
+    let app = server.router();
+    let token = join(&app, "Fleeting").await["token"].as_str().unwrap().to_string();
+    tokio::time::sleep(Duration::from_millis(700)).await;
     assert_eq!(send(&app, Method::GET, "/api/agents/observe", Some(&token), None).await.status, StatusCode::UNAUTHORIZED);
-    assert_eq!(send(&app, Method::GET, "/api/agents", None, None).await.json(), json!([]));
+    let view = send(&app, Method::GET, "/api/agents", None, None).await;
+    assert_eq!(view.json()["present"], json!([]));
+    assert_eq!(view.json()["history"]["ever_joined"], json!(1));
+    assert_eq!(view.json()["history"]["last_left_year"], json!(1));
+    assert!(!view.text.contains("Fleeting"));
+    server.stop();
+}
+
+#[tokio::test]
+async fn act_answers_within_two_seconds_even_while_the_world_is_busy() {
+    let server = Server::start(settings());
+    let app = server.router();
+    let token = join(&app, "Golu").await["token"].as_str().unwrap().to_string();
+    let sim = server.state.sim.clone();
+    let busy = tokio::spawn(async move { sim.call(|_| std::thread::sleep(Duration::from_secs(3))).await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let started = std::time::Instant::now();
+    let said = send(&app, Method::POST, "/api/agents/act", Some(&token), Some(json!({ "type": "Say", "text": "Namaste" }))).await;
+    let took = started.elapsed();
+    assert!(took < Duration::from_millis(2500), "act took {took:?}");
+    assert_eq!(said.status, StatusCode::ACCEPTED, "{}", said.text);
+    let said = said.json();
+    assert_eq!(said["status"], json!("queued"));
+    let action_id = said["action_id"].as_u64().unwrap();
+    assert_eq!(said["last_action_result"]["action_id"], json!(action_id));
+    assert!(said["tick"].is_u64() && said["idle_seconds_left"].is_u64());
+    busy.await.unwrap().unwrap();
+    let mut settled = Value::Null;
+    for _ in 0..100 {
+        settled = send(&app, Method::GET, "/api/agents/me/last-action", Some(&token), None).await.json();
+        if settled["last_action_result"]["status"] == json!("started") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(settled["last_action_result"]["action_id"], json!(action_id), "{settled}");
+    assert_eq!(settled["last_action_result"]["status"], json!("started"), "{settled}");
+    assert!(appears_soon(&app, "Golu says: Namaste").await);
+    server.stop();
+}
+
+async fn appears_soon(app: &Router, text: &str) -> bool {
+    for _ in 0..40 {
+        if send(app, Method::GET, "/api/frame", None, None).await.text.contains(text) {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    false
+}
+
+#[tokio::test]
+async fn the_frame_sends_recent_events_by_default_and_deltas_on_request() {
+    let server = Server::start(settings());
+    let app = server.router();
+    let mut frame = Value::Null;
+    for _ in 0..200 {
+        frame = send(&app, Method::GET, "/api/frame", None, None).await.json();
+        if frame["last_event_id"].as_u64().unwrap_or(0) > 12 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let last = frame["last_event_id"].as_u64().unwrap();
+    assert!(last > 12, "the world made too few events: {last}");
+    let events = frame["events"].as_array().unwrap();
+    let limit = civ_core::SNAPSHOT_EVENT_LIMIT as u64;
+    assert_eq!(events.len() as u64, last.min(limit));
+    assert_eq!(frame["events_truncated"], json!(last > limit));
+    assert!(events.iter().all(|event| event["title"].is_string()));
+    assert!(frame["net_status"]["waiting_for"].is_array());
+    let delta = send(&app, Method::GET, &format!("/api/frame?since_event={}", last - 3), None, None).await.json();
+    let ids: Vec<u64> = delta["events"].as_array().unwrap().iter().map(|event| event["id"].as_u64().unwrap()).collect();
+    assert!(ids.iter().all(|id| *id > last - 3));
+    assert!(ids.contains(&last));
+    assert_eq!(delta["events_truncated"], json!(false));
+    let by_tick = send(&app, Method::GET, &format!("/api/frame?since={}", frame["tick"]), None, None).await.json();
+    assert!(by_tick["events"].as_array().unwrap().iter().all(|event| event["tick"].as_u64() > frame["tick"].as_u64()));
+    let unchanged = by_tick["unchanged_lists"].as_array().unwrap();
+    assert!(unchanged.iter().all(|key| by_tick.get(key.as_str().unwrap()).is_none()), "unchanged lists are left out");
+    assert!(by_tick["settlements"].is_array() && by_tick["cold_versions"].is_object());
+    let from_start = send(&app, Method::GET, "/api/frame?since=0", None, None).await.json();
+    assert!(from_start["buildings"].is_array(), "lists that changed after tick 0 travel");
+    for bad in ["/api/frame?since_event=abc", "/api/frame?since=1&since_event=2", "/api/frame?since=-1"] {
+        assert_eq!(send(&app, Method::GET, bad, None, None).await.status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    server.stop();
+}
+
+#[tokio::test]
+async fn views_carry_etags_and_answer_304_when_unchanged() {
+    let server = Server::start(settings());
+    let app = server.router();
+    let first = send(&app, Method::GET, "/api/world", None, None).await;
+    let etag = first.headers.get(header::ETAG).unwrap().to_str().unwrap().to_string();
+    assert!(etag.starts_with('"'), "{etag}");
+    let request = Request::builder().uri("/api/world").header(header::IF_NONE_MATCH, &etag).body(Body::empty()).unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(response.headers().get(header::ETAG).unwrap().to_str().unwrap(), etag);
+    assert!(to_bytes(response.into_body(), 1024).await.unwrap().is_empty());
+    let stale = Request::builder().uri("/api/world").header(header::IF_NONE_MATCH, "\"nope\"").body(Body::empty()).unwrap();
+    assert_eq!(app.clone().oneshot(stale).await.unwrap().status(), StatusCode::OK);
+    for uri in ["/join.txt", "/api/agents/schema", "/api/chronicle", "/api/frame", "/api/agents", "/api/contact"] {
+        let reply = send(&app, Method::GET, uri, None, None).await;
+        assert!(reply.headers.get(header::ETAG).is_some(), "{uri} has no ETag");
+    }
+    server.stop();
+}
+
+#[tokio::test]
+async fn views_are_compressed_when_the_client_asks() {
+    let server = Server::start(settings());
+    let app = server.router();
+    for (encoding, wanted) in [("gzip", "gzip"), ("br", "br")] {
+        let request = Request::builder().uri("/api/world").header(header::ACCEPT_ENCODING, encoding).body(Body::empty()).unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers().get(header::CONTENT_ENCODING).unwrap(), wanted);
+        let compressed = to_bytes(response.into_body(), 1 << 22).await.unwrap();
+        assert!(compressed.len() < 40_000, "{encoding}: {} bytes", compressed.len());
+    }
+    let plain = send(&app, Method::GET, "/api/world", None, None).await;
+    assert!(plain.headers.get(header::CONTENT_ENCODING).is_none());
+    server.stop();
+}
+
+#[tokio::test]
+async fn health_says_only_ok_tick_and_agents() {
+    let server = Server::start(settings());
+    let app = server.router();
+    let health = send(&app, Method::GET, "/health", None, None).await.json();
+    let keys: Vec<&String> = health.as_object().unwrap().keys().collect();
+    assert_eq!(keys, ["agents", "ok", "tick"]);
+    let banner = send(&app, Method::GET, "/", None, None).await.text;
+    assert!(!banner.contains("MB"), "{banner}");
+    server.stop();
+}
+
+#[tokio::test]
+async fn schema_and_recap_are_public() {
+    let server = Server::start(settings());
+    let app = server.router();
+    let schema = send(&app, Method::GET, "/api/agents/schema", None, None).await.json();
+    assert_eq!(schema["act"]["oneOf"].as_array().unwrap().len(), civ_core::ACTION_KINDS.len());
+    assert_eq!(schema["join"]["required"], json!(["name"]));
+    let recap = send(&app, Method::GET, "/api/chronicle/recap", None, None).await;
+    assert_eq!(recap.status, StatusCode::OK);
+    let recap = recap.json();
+    assert_eq!(recap["lines"].as_array().unwrap().len(), 3, "{recap}");
+    assert!(recap["year"].is_u64());
+    server.stop();
+}
+
+#[tokio::test]
+async fn arcs_are_public_and_a_passport_travels_through_join_and_leave() {
+    let server = Server::start(settings());
+    let app = server.router();
+    let arcs = send(&app, Method::GET, "/api/chronicle/arcs", None, None).await;
+    assert_eq!(arcs.status, StatusCode::OK, "{}", arcs.text);
+    let arcs = arcs.json();
+    assert!(arcs["arcs"].is_array() && arcs["annals"].is_array() && arcs["eras"].is_array(), "{arcs}");
+    let receipt = send(&app, Method::POST, "/api/agents/join", None, Some(json!({ "name": "Pilgrim", "passport": true }))).await;
+    assert_eq!(receipt.status, StatusCode::CREATED, "{}", receipt.text);
+    let receipt = receipt.json();
+    let token = receipt["token"].as_str().unwrap().to_string();
+    assert!(receipt["passport"].as_str().unwrap().contains('.'));
+    let wrote = send(&app, Method::POST, "/api/agents/act", Some(&token), Some(json!({ "type": "Write", "text": "First page" }))).await;
+    assert!(wrote.status == StatusCode::OK || wrote.status == StatusCode::ACCEPTED, "{}", wrote.text);
+    let observed = send(&app, Method::GET, "/api/agents/observe", Some(&token), None).await.json();
+    assert!(observed["senses"].is_array(), "{observed}");
+    assert!(observed["standing"]["writes_left_today"].is_u64());
+    let left = send(&app, Method::POST, "/api/agents/leave", Some(&token), None).await;
+    assert_eq!(left.status, StatusCode::OK);
+    let passport = left.json()["passport"].as_str().unwrap().to_string();
+    let again = send(&app, Method::POST, "/api/agents/join", None, Some(json!({ "name": "Pilgrim", "passport": passport }))).await;
+    assert_eq!(again.status, StatusCode::CREATED, "{}", again.text);
+    assert!(again.json().get("passport_note").is_none());
+    let forged = send(&app, Method::POST, "/api/agents/join", None, Some(json!({ "name": "Forger", "passport": "abc.def" }))).await.json();
+    assert!(forged["passport_note"].as_str().unwrap().contains("not recognised"));
     server.stop();
 }
 

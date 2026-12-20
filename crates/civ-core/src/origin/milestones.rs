@@ -154,7 +154,7 @@ impl OriginWorld {
         if lasting.len() >= MULTICELL_COLONIES {
             let ids = self.species_in_colonies(&lasting);
             let count = lasting.len();
-            self.achieve(MilestoneKind::Multicellular, dominant(ids), format!("{count} colonies of 4 or more cells have held together for 3 generations"));
+            self.achieve(MilestoneKind::Multicellular, dominant(ids), format!("{} of 4 or more cells have held together for 3 generations", crate::text::count(count as u64, "colony", "colonies")));
         }
     }
 
@@ -173,7 +173,7 @@ impl OriginWorld {
         if self.differentiation_streak >= SUSTAINED_CHECKS {
             let ids = self.species_in_colonies(&split);
             let count = split.len();
-            self.achieve(MilestoneKind::Differentiation, dominant(ids), format!("cells in {count} colonies have run different rules at the same moment for 1,000 ticks"));
+            self.achieve(MilestoneKind::Differentiation, dominant(ids), format!("cells in {} have run different rules at the same moment for 1,000 ticks", crate::text::count(count as u64, "colony", "colonies")));
         }
     }
 
@@ -321,7 +321,7 @@ impl OriginWorld {
         for (id, count) in minds {
             let population = self.species.get(id).map(|s| s.population).unwrap_or(0);
             if population >= LINEAGE_MIN && count * 4 >= population {
-                self.achieve(MilestoneKind::MindProxy, id, format!("{count} members change what they do because of what they remember"));
+                self.achieve(MilestoneKind::MindProxy, id, format!("{} what they do because of what they remember", if count == 1 { "1 member changes".to_string() } else { format!("{count} members change") }));
                 return;
             }
         }

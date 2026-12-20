@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use civ_core::AgentAction;
 
 pub const SAY_LIMIT: usize = 140;
+pub const WRITE_LIMIT: usize = 500;
 pub const SKILL_NAMES: [&str; 10] =
     ["gathering", "farming", "building", "woodcutting", "mining", "leadership", "research", "medicine", "trading", "teaching"];
 pub const SKILL_BUDGET: u32 = 200;
@@ -23,6 +24,7 @@ pub fn clean_action(action: AgentAction) -> AgentAction {
     match action {
         AgentAction::Say { text } => AgentAction::Say { text: clean_text(&text, SAY_LIMIT) },
         AgentAction::Answer { question, text, contact } => AgentAction::Answer { question, text: clean_text(&text, SAY_LIMIT), contact },
+        AgentAction::Write { text, to } => AgentAction::Write { text: clean_text(&text, WRITE_LIMIT), to },
         other => other,
     }
 }

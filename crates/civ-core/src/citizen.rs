@@ -26,7 +26,29 @@ pub enum Occupation {
     Leader,
     Child,
     Elder,
+    Translator,
+    Priest,
+    Merchant,
+    Bard,
+    Herder,
 }
+
+pub const OCCUPATIONS: [Occupation; 14] = [
+    Occupation::Gatherer,
+    Occupation::Farmer,
+    Occupation::Woodcutter,
+    Occupation::Miner,
+    Occupation::Builder,
+    Occupation::Scholar,
+    Occupation::Leader,
+    Occupation::Child,
+    Occupation::Elder,
+    Occupation::Translator,
+    Occupation::Priest,
+    Occupation::Merchant,
+    Occupation::Bard,
+    Occupation::Herder,
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Goal {
@@ -53,7 +75,7 @@ pub enum Goal {
     Give,
 }
 
-pub(crate) const GOALS: [Goal; 21] = [
+pub const GOALS: [Goal; 21] = [
     Goal::Idle,
     Goal::Wander,
     Goal::Explore,
@@ -342,6 +364,25 @@ pub enum MemoryKind {
     Faction,
     Reincarnated,
     Stole,
+    Culture,
+    Family,
+    Guild,
+    Inherited,
+    Feud,
+    Prophecy,
+    Remembered,
+    Faith,
+    War,
+    Craft,
+    Disaster,
+    Herd,
+    Contact,
+    Letter,
+    Diary,
+    Dream,
+    Oracle,
+    Institution,
+    Passport,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -363,6 +404,11 @@ pub(crate) enum Harm {
     Meteor,
     Plague,
     Raid,
+    Flood,
+    Fire,
+    Quake,
+    War,
+    Fever,
 }
 
 impl Harm {
@@ -376,6 +422,11 @@ impl Harm {
             Harm::Meteor => "in the meteor strike",
             Harm::Plague => "of the plague",
             Harm::Raid => "in a raid",
+            Harm::Flood => "in the flood",
+            Harm::Fire => "in the fire",
+            Harm::Quake => "when the earth shook",
+            Harm::War => "in battle",
+            Harm::Fever => "of fever",
         }
     }
 }
@@ -438,6 +489,16 @@ pub struct CitizenDetail {
     pub culture: PolicyWeights,
     pub body: Body,
     pub known: Vec<Tech>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub house: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub house_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub master: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apprentices: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rivals: Vec<u32>,
 }
 
 #[derive(Clone, Debug)]
@@ -498,6 +559,8 @@ pub(crate) struct Citizen {
     pub agent_given: u16,
     pub agent_answers: u8,
     pub agent_breach_day: Option<u64>,
+    pub agent_dormant: bool,
+    pub agent_outcome: Option<crate::agent::AgentOutcome>,
     pub last_step: (i8, i8),
     pub intent: Option<Intent>,
     pub hunger_alarm: bool,
@@ -514,6 +577,8 @@ pub(crate) struct Citizen {
     pub known: TechSet,
     pub known_home: Option<u32>,
     pub home_since: u64,
+    pub house: Option<u32>,
+    pub master: Option<u32>,
 }
 
 impl Citizen {

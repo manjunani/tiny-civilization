@@ -729,10 +729,15 @@ fn discover_in(world: &mut World, pool: Pool, tech: Tech) {
         citizens.push(citizen.id);
         position = citizen.position();
         let doing = format!("after {deeds} {}", activity.deeds());
+        let helped = match helpers(world, pool, tech, citizen.id).as_slice() {
+            [] => String::new(),
+            [one] => format!(", with {one} as apprentice"),
+            [one, two, ..] => format!(", with {one} and {two} as apprentices"),
+        };
         text = if first {
-            format!("{} of {place} discovered {tech:?}, {doing}: {}", citizen.name, tech.blurb())
+            format!("{} of {place} discovered {tech:?}, {doing}{helped}: {}", citizen.name, tech.blurb())
         } else {
-            format!("{} of {place} worked out {tech:?} for themselves, {doing}", citizen.name)
+            format!("{} of {place} worked out {tech:?} for themselves, {doing}{helped}", citizen.name)
         };
         world.citizens[index].remember(tick, MemoryKind::Discovered, format!("Discovered {tech:?}"));
     }
@@ -962,7 +967,21 @@ fn apply_skill_limits(world: &mut World) {
 }
 
 pub(crate) fn held_by_library(world: &World, settlement: u32, tech: Tech) -> bool {
-    world.settlement(settlement).is_some_and(|s| s.library_techs.contains(&tech))
+    world.settlement(settlement).is_some_and(|s| s.library_techs.contains(&tech)) || crate::crafts::held_by_epic(world, settlement, tech)
+}
+
+fn helpers(world: &World, pool: Pool, tech: Tech, inventor: u32) -> Vec<String> {
+    let tpy = world.config.ticks_per_year;
+    knowledge(world, pool)
+        .map(|k| k.contributors(tech))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|c| c.id != inventor)
+        .filter_map(|c| world.citizen_index(c.id))
+        .filter(|&i| world.citizens[i].alive && world.citizens[i].age_years(tpy) >= ADULT_AGE)
+        .take(2)
+        .map(|i| world.citizens[i].name.clone())
+        .collect()
 }
 
 fn decay(world: &mut World) {
@@ -1105,7 +1124,7 @@ mod tests {
 
     fn settled_world(map: MapKind) -> World {
         let mut world = World::new(Config { seed: 42, map, ..Config::default() });
-        while world.settlements.len() < 2 && world.tick < 720 * 6 {
+        while world.settlements.len() < 2 && world.tick < 720 * 10 {
             world.step_n(24);
         }
         assert!(world.settlements.len() >= 2, "need two settlements");

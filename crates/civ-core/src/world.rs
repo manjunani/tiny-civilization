@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, VecDeque};
 use serde::{Deserialize, Serialize};
 
 use crate::act;
-use crate::agent::{self, AgentAction, Observation};
-use crate::chronicle::{self, Chronicle, ChronicleEntry, EraTracker};
+use crate::agent::{self, AgentAction, AgentOutcome, Observation};
+use crate::chronicle::{self, Chronicle, ChronicleEntry, EraTracker, Recap};
 use crate::contact::{self, ContactMessage};
 use crate::cosmos::{self, BodyTable, Cosmos, CosmosView, KardashevView, UniverseParent, UniverseSummary};
 use crate::citizen::{
@@ -16,7 +16,13 @@ use crate::directive::{self, ActiveDirective, Directive, DirectiveState};
 use crate::dna::{self, Dna};
 use crate::earth::{self, Area, Cradle, EARTH_HEIGHT, EARTH_WIDTH, MapKind, WEATHER_CELLS};
 use crate::environment::{self, LocalSeason, Season, Weather};
-use crate::events::{EraSummary, Event, EventKind, EventLog};
+use crate::events::{Drama, EraSummary, Event, EventKind, EventLog};
+use crate::houses::HouseView;
+use crate::lore::{self, Lore};
+use crate::memorial::{GraveView, RuinView, StoneView};
+use crate::prophecy::ProphecyView;
+use crate::rivalry::RivalryView;
+use crate::wonders::WonderView;
 use crate::genealogy::{
     self, AlleleHistory, AlleleQuery, AlleleRow, GeneOverlayEntry, GeneOverlayQuery, Genealogy, GenealogyQuery, GenealogyRecord,
     GenealogyView,
@@ -24,7 +30,7 @@ use crate::genealogy::{
 use crate::ladder::{self, Ladder};
 use crate::machine::{self, EscapeRoute, Machine, MachineView};
 use crate::needs;
-use crate::net::{self, NetQuestionView, Question, QuestionState};
+use crate::net::{self, NetQuestionView, NetStatus, Question, QuestionState};
 use crate::pathfind::Pathfinder;
 use crate::rng::Rng;
 use crate::scenario::{self, ScenarioKind, ScenarioState, ScenarioStatus};
@@ -58,6 +64,7 @@ pub struct Config {
     pub start: Option<Cradle>,
     pub mutation_per_10k: u16,
     pub auto_eons: bool,
+    pub citizen_budget: Option<u16>,
 }
 
 impl Default for Config {
@@ -75,6 +82,7 @@ impl Default for Config {
             start: None,
             mutation_per_10k: dna::DEFAULT_MUTATION_PER_10K,
             auto_eons: true,
+            citizen_budget: None,
         }
     }
 }
@@ -99,6 +107,7 @@ impl Config {
             start: self.start,
             mutation_per_10k: self.mutation_per_10k.min(10_000),
             auto_eons: self.auto_eons,
+            citizen_budget: self.citizen_budget.map(|budget| budget.max(self.citizens.clamp(1, 200))),
         }
     }
 
@@ -163,6 +172,12 @@ pub struct CitizenView {
     pub settlement: Option<u32>,
     pub agent: bool,
     pub mark: u8,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dormant: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub house: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sick: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -186,6 +201,8 @@ pub struct Stats {
     pub net_answers: u32,
     pub escape_route: Option<EscapeRoute>,
     pub machine: Option<MachineView>,
+    #[serde(default)]
+    pub dormant_agents: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -204,11 +221,82 @@ pub struct Frame {
     pub directives: Vec<ActiveDirective>,
     pub shock: Option<ShockView>,
     pub net_questions: Vec<NetQuestionView>,
+    #[serde(default)]
+    pub net_status: NetStatus,
     pub weather_cells: Vec<Weather>,
     pub local_season: LocalSeason,
     pub sim_version: u32,
     pub contact: Vec<ContactMessage>,
     pub kardashev: KardashevView,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wonders: Vec<WonderView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub houses: Vec<HouseView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rivalries: Vec<RivalryView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prophecies: Vec<ProphecyView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub graves: Vec<GraveView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stones: Vec<StoneView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ruins: Vec<RuinView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub religions: Vec<crate::faith::ReligionView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub caravans: Vec<crate::commerce::CaravanView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roads: Vec<[u16; 2]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ties: Vec<crate::diplomacy::TieView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub leagues: Vec<crate::diplomacy::LeagueView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub herds: Vec<crate::herds::HerdView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hazards: Vec<crate::disasters::HazardView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outbreaks: Vec<crate::outbreak::OutbreakView>,
+    #[serde(default, skip_serializing_if = "crate::disasters::ClimateView::is_calm")]
+    pub climate: crate::disasters::ClimateView,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cradle: Option<crate::herds::CradleView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub institutions: Vec<crate::saga::InstitutionView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub councils: Vec<crate::saga::CouncilView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub writings: Vec<crate::saga::WritingView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub endings: Vec<crate::endings::EndingView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capsule: Option<crate::endings::CapsuleView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scenario_brief: Option<crate::scenario::ScenarioBrief>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum SkyPower {
+    Rain,
+    ClearSkies,
+    Harvest,
+    Blessing,
+    Festival,
+    Meteor,
+}
+
+impl SkyPower {
+    pub fn label(self) -> &'static str {
+        match self {
+            SkyPower::Rain => "rain",
+            SkyPower::ClearSkies => "clear skies",
+            SkyPower::Harvest => "a harvest from the sky",
+            SkyPower::Blessing => "a blessing on the most tired",
+            SkyPower::Festival => "a festival",
+            SkyPower::Meteor => "a falling star",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -224,6 +312,8 @@ pub enum Command {
     GrantTech { tech: Tech },
     SetFirewall { value: u8 },
     EnterEons,
+    SkyDecided { power: SkyPower, votes: u32, voters: u32 },
+    OpenCapsule { capsule: crate::endings::Capsule },
 }
 
 pub(crate) struct SpawnSpec {
@@ -237,9 +327,13 @@ const NAME_STARTS: [&str; 24] = [
     "Ka", "Mi", "To", "E", "Ra", "Lo", "Su", "Ba", "Ni", "Fe", "Do", "Ar", "Ve", "Ti", "Ma", "Jo", "Ha", "Li", "Ze", "O",
     "Ny", "Pe", "Ro", "Sa",
 ];
+const NAME_SUFFIXES: [&str; 6] = ["the Younger", "the Third", "the Fourth", "the Fifth", "the Sixth", "the Seventh"];
 const NAME_ENDS: [&str; 16] = ["ra", "n", "sa", "li", "m", "th", "ka", "r", "na", "do", "s", "la", "ve", "en", "ia", "ro"];
 
-pub const SIM_VERSION: u32 = 4;
+pub const SIM_VERSION: u32 = 5;
+const AGENT_DRAMA: u8 = 15;
+pub const FRAME_EVENT_LIMIT: usize = 200;
+pub const SNAPSHOT_EVENT_LIMIT: usize = 50;
 
 #[derive(Clone)]
 pub struct World {
@@ -296,6 +390,11 @@ pub struct World {
     pub(crate) next_contact_id: u64,
     pub(crate) last_frame_contact: u64,
     pub(crate) cosmos: Cosmos,
+    pub(crate) lore: Lore,
+    pub(crate) realm: crate::realm::Realm,
+    pub(crate) saga: crate::saga::Saga,
+    pub(crate) endings: crate::endings::Endings,
+    pub(crate) story: crate::story::StoryState,
 }
 
 const TRACE_FOLD_YEARS: u32 = 2;
@@ -367,6 +466,11 @@ impl World {
             next_contact_id: 0,
             last_frame_contact: 0,
             cosmos: Cosmos::new(seed),
+            lore: Lore::default(),
+            realm: crate::realm::Realm::default(),
+            saga: crate::saga::Saga::default(),
+            endings: crate::endings::Endings::default(),
+            story: crate::story::StoryState::default(),
         };
         if earth_map {
             world.populate_earth();
@@ -472,6 +576,8 @@ impl World {
         shocks::update(self);
         shocks::recover(self);
         society::update(self);
+        lore::update(self);
+        crate::realm::update(self);
         scenario::update(self);
         settlement::migration_and_trade(self);
         if self.tick % 24 == 0 {
@@ -490,6 +596,9 @@ impl World {
         social::population(self);
         chronicle::update(self);
         contact::update(self);
+        crate::saga::update(self);
+        crate::endings::update(self);
+        crate::story::update(self);
     }
 
     fn trace_day(&mut self) {
@@ -706,7 +815,7 @@ impl World {
     }
 
     pub fn frame(&mut self) -> Frame {
-        let events = self.events.since(self.last_frame_event);
+        let events = self.events.since_bounded(self.last_frame_event, FRAME_EVENT_LIMIT);
         self.last_frame_event = self.events.last_id();
         let tile_changes = self.grid.take_changes();
         let contact = contact::since(self, self.last_frame_contact);
@@ -716,6 +825,22 @@ impl World {
 
     pub fn snapshot(&self) -> Frame {
         self.build_frame(self.events.all(), Vec::new(), self.contact.iter().cloned().collect())
+    }
+
+    pub fn snapshot_recent(&self, limit: usize) -> Frame {
+        self.build_frame(self.events.latest(limit), Vec::new(), self.contact.iter().cloned().collect())
+    }
+
+    pub fn last_event_id(&self) -> u64 {
+        self.events.last_id()
+    }
+
+    pub fn recap(&self) -> Recap {
+        chronicle::recap(self)
+    }
+
+    pub fn net_status(&self) -> NetStatus {
+        net::status(self)
     }
 
     pub fn open_questions(&self) -> Vec<Question> {
@@ -736,10 +861,12 @@ impl World {
 
     pub fn apply(&mut self, command: Command) -> Result<(), String> {
         let always_allowed = matches!(command, Command::SetFirewall { .. } | Command::GrantTech { .. } | Command::EnterEons);
-        if self.config.mode == Mode::Freedom && !always_allowed {
+        let start_option = matches!(command, Command::OpenCapsule { .. }) && self.tick == 0;
+        if self.config.mode == Mode::Freedom && !always_allowed && !start_option {
             return Err(
-                "Freedom mode: influence and directives are off; only SetFirewall, GrantTech and EnterEons are allowed \
-                 (GrantTech is a lab and test command that the server refuses)"
+                "Freedom mode: influence and directives are off; only SetFirewall, GrantTech and EnterEons are allowed, \
+                 and OpenCapsule only before the first tick, as a start option (GrantTech and OpenCapsule are lab and \
+                 local commands that the server refuses)"
                     .to_string(),
             );
         }
@@ -767,6 +894,14 @@ impl World {
                 self.weather_hold = self.days_per_season();
                 let text = format!("The heavens brought {}", weather.label());
                 self.log(EventKind::Influence, text, Vec::new(), self.map_center());
+                let power = match weather {
+                    Weather::Rain => crate::faith::Power::Rain,
+                    Weather::Drought => crate::faith::Power::Drought,
+                    Weather::Storm => crate::faith::Power::Storm,
+                    Weather::Snow => crate::faith::Power::Snow,
+                    Weather::Clear => crate::faith::Power::Clear,
+                };
+                crate::faith::guide_omen(self, power, self.map_center(), true);
                 Ok(())
             }
             Command::Blight { x, y, radius } => self.blight(x, y, radius),
@@ -779,11 +914,115 @@ impl World {
                 Ok(())
             }
             Command::EnterEons => cosmos::enter_eons(self),
+            Command::SkyDecided { power, votes, voters } => self.sky_decided(power, votes, voters),
+            Command::OpenCapsule { capsule } => crate::endings::bury(self, capsule),
         }
     }
 
+    fn sky_decided(&mut self, power: SkyPower, votes: u32, voters: u32) -> Result<(), String> {
+        if voters == 0 || votes == 0 || votes > voters {
+            return Err("a sky vote needs 1..=voters votes".to_string());
+        }
+        let hungriest = self
+            .settlements
+            .iter()
+            .min_by(|a, b| {
+                settlement::food_per_head(self, a.id).total_cmp(&settlement::food_per_head(self, b.id)).then(a.id.cmp(&b.id))
+            })
+            .map(|s| (s.id, s.center));
+        let place = hungriest.and_then(|(id, _)| self.settlement(id)).map_or_else(|| "the land".to_string(), |s| s.name.clone());
+        let at = hungriest.map_or_else(|| self.population_centroid(), |(_, center)| center);
+        let text = format!("The sky has decided: {} over {place} ({} of {} voices)", power.label(), votes, voters);
+        let outcome = match power {
+            SkyPower::Rain => self.apply(Command::SetWeather { weather: Weather::Rain }),
+            SkyPower::ClearSkies => self.apply(Command::SetWeather { weather: Weather::Clear }),
+            SkyPower::Harvest => {
+                let amount = (self.living_count() * 2).clamp(20, 400);
+                self.drop_food(at.0, at.1, amount)
+            }
+            SkyPower::Blessing => {
+                let tired = self
+                    .citizens
+                    .iter()
+                    .filter(|c| c.alive)
+                    .min_by(|a, b| a.health.total_cmp(&b.health).then(a.id.cmp(&b.id)))
+                    .map(|c| c.id)
+                    .ok_or_else(|| "nobody is alive to bless".to_string())?;
+                self.bless(tired)
+            }
+            SkyPower::Festival => {
+                let largest = self
+                    .settlements
+                    .iter()
+                    .max_by_key(|s| (settlement::members_of(self, s.id).len(), std::cmp::Reverse(s.id)))
+                    .map(|s| s.id);
+                directive::issue(self, largest, Directive::Festival, None).map(|_| ())
+            }
+            SkyPower::Meteor => {
+                let spot = self.empty_spot(at, 10).ok_or_else(|| "no empty land far enough from people for a falling star".to_string())?;
+                self.meteor(spot.0, spot.1)
+            }
+        };
+        if outcome.is_ok() {
+            self.log(EventKind::SkyDecided, text, Vec::new(), at);
+        }
+        outcome
+    }
+
+    fn empty_spot(&self, near: (u16, u16), clearance: i32) -> Option<(u16, u16)> {
+        for radius in (clearance + 2)..=(clearance + 30) {
+            for dy in -radius..=radius {
+                for dx in -radius..=radius {
+                    if dx.abs().max(dy.abs()) != radius {
+                        continue;
+                    }
+                    let x = i32::from(near.0) + dx;
+                    let y = i32::from(near.1) + dy;
+                    if !self.grid.walkable(x, y) {
+                        continue;
+                    }
+                    let spot = (x as u16, y as u16);
+                    let clear = self.citizens.iter().all(|c| !c.alive || chebyshev(c.position(), spot) > clearance)
+                        && self.buildings.iter().all(|b| chebyshev((b.x, b.y), spot) > clearance / 2);
+                    if clear {
+                        return Some(spot);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    pub fn story(&self) -> crate::story::Story {
+        crate::story::story(self)
+    }
+
+    pub fn capsule(&self) -> Option<crate::endings::Capsule> {
+        crate::endings::capsule(self)
+    }
+
+    pub fn endings(&self) -> Vec<crate::endings::EndingView> {
+        crate::endings::views(self)
+    }
+
+    pub fn agent_join_with(
+        &mut self,
+        agent_id: u32,
+        name: &str,
+        skills: &BTreeMap<String, u8>,
+        passport: Option<&crate::saga::Passport>,
+    ) -> Result<u32, String> {
+        let citizen = agent::join(self, agent_id, name, skills)?;
+        crate::saga::arrive(self, agent_id, citizen, passport);
+        Ok(citizen)
+    }
+
+    pub fn agent_life(&self, agent_id: u32) -> Option<(crate::saga::PastLife, Vec<String>)> {
+        crate::saga::life_of(self, agent_id)
+    }
+
     pub fn agent_join(&mut self, agent_id: u32, name: &str, skills: &BTreeMap<String, u8>) -> Result<u32, String> {
-        agent::join(self, agent_id, name, skills)
+        self.agent_join_with(agent_id, name, skills, None)
     }
 
     pub fn agent_leave(&mut self, agent_id: u32) {
@@ -796,6 +1035,22 @@ impl World {
 
     pub fn agent_act(&mut self, agent_id: u32, action: AgentAction) -> Result<(), String> {
         agent::act(self, agent_id, action)
+    }
+
+    pub fn agent_sleep(&mut self, agent_id: u32) -> bool {
+        agent::sleep(self, agent_id)
+    }
+
+    pub fn agent_wake(&mut self, agent_id: u32) -> bool {
+        agent::wake(self, agent_id)
+    }
+
+    pub fn agent_pending(&self, agent_id: u32) -> Option<bool> {
+        agent::pending(self, agent_id)
+    }
+
+    pub fn agent_outcome(&self, agent_id: u32) -> Option<AgentOutcome> {
+        agent::outcome(self, agent_id)
     }
 
     fn build_frame(&self, events: Vec<Event>, tile_changes: Vec<TileChange>, contact: Vec<ContactMessage>) -> Frame {
@@ -818,6 +1073,9 @@ impl World {
                 settlement: c.settlement,
                 agent: c.is_agent(),
                 mark: c.mark,
+                dormant: c.agent_dormant,
+                house: c.house,
+                sick: c.infected(self.tick) || crate::outbreak::fevered(self, c.id),
             })
             .collect();
         let food_total = self.settlements.iter().map(|s| s.food).sum::<u32>()
@@ -842,6 +1100,7 @@ impl World {
             net_answers: self.ladder.effective_answers(),
             escape_route: self.ladder.escape_route,
             machine: self.machine(),
+            dormant_agents: self.citizens.iter().filter(|c| c.agent_dormant && c.is_agent()).count() as u32,
         };
         let focus = self.focus();
         let weather_cells = if self.is_earth() { self.weather_cells.clone() } else { vec![self.weather; WEATHER_CELLS] };
@@ -860,11 +1119,35 @@ impl World {
             directives: directive::views(self),
             shock: shocks::view(self),
             net_questions: net::views(self),
+            net_status: net::status(self),
             weather_cells,
             local_season: self.local_season_at(focus.1),
             sim_version: SIM_VERSION,
             contact,
             kardashev: cosmos::kardashev_view(self),
+            wonders: crate::wonders::views(self),
+            houses: crate::houses::views(self),
+            rivalries: crate::rivalry::views(self),
+            prophecies: crate::prophecy::views(self),
+            graves: crate::memorial::grave_views(self),
+            stones: crate::memorial::stone_views(self),
+            ruins: crate::memorial::ruin_views(self),
+            religions: crate::faith::views(self),
+            caravans: crate::commerce::views(self),
+            roads: crate::commerce::road_views(self),
+            ties: crate::diplomacy::views(self),
+            leagues: crate::diplomacy::league_views(self),
+            herds: crate::herds::views(self),
+            hazards: crate::disasters::views(self),
+            outbreaks: crate::outbreak::views(self),
+            climate: crate::disasters::climate(self),
+            cradle: crate::herds::cradle_view(self),
+            institutions: crate::saga::institution_views(self),
+            councils: crate::saga::council_views(self),
+            writings: crate::saga::writing_views(self),
+            endings: crate::endings::views(self),
+            capsule: crate::endings::capsule_view(self),
+            scenario_brief: scenario::brief(self),
         }
     }
 
@@ -926,6 +1209,11 @@ impl World {
             culture: c.culture.rounded(),
             body: c.body.rounded(),
             known: c.known.techs(),
+            house: c.house,
+            house_name: c.house.and_then(|h| crate::houses::house_name(self, h)),
+            master: c.master,
+            apprentices: self.citizens.iter().filter(|o| o.alive && o.master == Some(c.id)).map(|o| o.id).collect(),
+            rivals: crate::rivalry::rivals_of(self, c.id),
         }
     }
 
@@ -1060,7 +1348,34 @@ impl World {
     }
 
     pub(crate) fn log(&mut self, kind: EventKind, text: String, citizens: Vec<u32>, position: (u16, u16)) {
-        self.events.push(self.tick, kind, text, citizens, position);
+        let agent = self.involves_agent(&citizens);
+        let id = self.events.push(self.tick, kind, text, citizens, position);
+        if agent {
+            self.events.raise_drama(id, AGENT_DRAMA);
+        }
+    }
+
+    pub(crate) fn log_drama(&mut self, kind: EventKind, text: String, citizens: Vec<u32>, position: (u16, u16), drama: Drama) -> u64 {
+        let agent = self.involves_agent(&citizens);
+        let id = self.events.push_drama(self.tick, kind, text, citizens, position, drama);
+        if agent {
+            self.events.raise_drama(id, AGENT_DRAMA);
+        }
+        id
+    }
+
+    fn involves_agent(&self, citizens: &[u32]) -> bool {
+        citizens.iter().any(|id| self.citizen_index(*id).is_some_and(|index| self.citizens[index].is_agent()))
+    }
+
+    pub(crate) fn log_spoken(&mut self, kind: EventKind, text: String, citizens: Vec<u32>, position: (u16, u16), spoken: crate::events::Spoken) -> u64 {
+        let agent = self.involves_agent(&citizens);
+        let tick = self.tick;
+        let id = self.events.push_spoken(tick, kind, text, citizens, position, spoken);
+        if agent {
+            self.events.raise_drama(id, AGENT_DRAMA);
+        }
+        id
     }
 
     pub(crate) fn log_summary(&mut self, kind: EventKind, text: String, position: (u16, u16), summary: EraSummary) {
@@ -1139,10 +1454,29 @@ impl World {
         }
     }
 
-    fn citizen_name(&mut self) -> String {
-        let start = NAME_STARTS[self.rng.below(NAME_STARTS.len() as u32) as usize];
-        let end = NAME_ENDS[self.rng.below(NAME_ENDS.len() as u32) as usize];
-        format!("{start}{end}")
+    fn citizen_name(&mut self, parents: &[u32]) -> String {
+        let start = self.rng.below(NAME_STARTS.len() as u32) as usize;
+        let end = self.rng.below(NAME_ENDS.len() as u32) as usize;
+        let settlement = parents.iter().find_map(|parent| self.citizen_index(*parent)).and_then(|index| self.citizens[index].settlement);
+        let dialect = crate::language::dialect_of(self, settlement);
+        self.unused_name(start, end, settlement, &dialect)
+    }
+
+    pub(crate) fn unused_name(&self, start: usize, end: usize, settlement: Option<u32>, dialect: &[u8]) -> String {
+        let taken = |name: &str| self.citizens.iter().any(|c| c.alive && c.settlement == settlement && c.name == name);
+        let stem = NAME_STARTS[start % NAME_STARTS.len()];
+        for offset in 0..NAME_ENDS.len() {
+            let name = crate::language::apply(&format!("{stem}{}", NAME_ENDS[(end + offset) % NAME_ENDS.len()]), dialect);
+            if !taken(&name) {
+                return name;
+            }
+        }
+        let base = crate::language::apply(&format!("{stem}{}", NAME_ENDS[end % NAME_ENDS.len()]), dialect);
+        NAME_SUFFIXES
+            .iter()
+            .map(|suffix| format!("{base} {suffix}"))
+            .find(|name| !taken(name))
+            .unwrap_or(base)
     }
 
     pub(crate) fn spawn_citizen(&mut self, spec: SpawnSpec) -> Option<u32> {
@@ -1150,7 +1484,7 @@ impl World {
         let id = self.next_citizen_id;
         self.next_citizen_id = id.checked_add(1)?;
         let sex = if self.rng.chance(0.5) { Sex::Female } else { Sex::Male };
-        let name = self.citizen_name();
+        let name = self.citizen_name(&spec.parents);
         let parent_indices: Vec<usize> = spec.parents.iter().filter_map(|p| self.citizen_index(*p)).collect();
         let dna = match parent_indices.as_slice() {
             [] => Dna::founder(&mut self.rng),
@@ -1186,6 +1520,7 @@ impl World {
         }
         lineage.truncate(6);
         let mother = parent_indices.first().copied();
+        let house = crate::houses::newborn_house(self, &spec.parents);
         let home = mother.and_then(|m| self.citizens[m].home);
         let settlement = mother.and_then(|m| self.citizens[m].settlement);
         let mut skills = Skills::default();
@@ -1199,8 +1534,10 @@ impl World {
                 };
                 skills.set(kind, value as f32);
             }
-        } else if let Some(records) = settlement.and_then(|sid| self.settlement(sid)).filter(|s| s.knowledge.known.has(Tech::Writing)).map(|s| s.records) {
-            skills.add_all((records / 5).min(20) as f32);
+        } else if let Some((sid, records)) =
+            settlement.and_then(|sid| self.settlement(sid)).filter(|s| s.knowledge.known.has(Tech::Writing)).map(|s| (s.id, s.records))
+        {
+            skills.add_all(crate::wonders::library_bonus(self, sid, records));
         }
         let known = mother.map_or_else(Default::default, |m| self.citizens[m].known);
         if !known.has(Tech::Writing) {
@@ -1281,6 +1618,8 @@ impl World {
             agent_given: 0,
             agent_answers: 0,
             agent_breach_day: None,
+            agent_dormant: false,
+            agent_outcome: None,
             last_step: (0, 0),
             intent: None,
             hunger_alarm: false,
@@ -1297,9 +1636,19 @@ impl World {
             known,
             known_home: settlement,
             home_since: self.tick,
+            house,
+            master: None,
         };
         let tick = self.tick;
         citizen.remember(tick, MemoryKind::Born, if newborn { "Was born".to_string() } else { "Came into the world".to_string() });
+        if newborn {
+            if let Some(tale) = crate::memorial::ancestor_memory(self, &citizen.lineage) {
+                citizen.remember(tick, MemoryKind::Family, tale);
+            }
+            if let Some(grudge) = crate::rivalry::grudge_memory(self, citizen.house) {
+                citizen.remember(tick, MemoryKind::Feud, grudge);
+            }
+        }
         let parents = [citizen.parents.first().copied().unwrap_or(0), citizen.parents.get(1).copied().unwrap_or(0)];
         self.genealogy.add(GenealogyRecord {
             id,
@@ -1350,6 +1699,7 @@ impl World {
             }
             settlement.recent_leaders.retain(|leader| *leader != id);
         }
+        lore::forget(self, id);
         citizen
     }
 
@@ -1525,6 +1875,7 @@ impl World {
         let text = format!("{} food fell from the sky at ({}, {})", amount, target.0, target.1);
         self.log(EventKind::Influence, text, Vec::new(), target);
         society::raise_awareness(self, target, 12, 5.0);
+        crate::faith::guide_omen(self, crate::faith::Power::Food, target, false);
         Ok(())
     }
 
@@ -1555,6 +1906,7 @@ impl World {
         }
         let text = format!("A blight withered the land around ({x}, {y})");
         self.log(EventKind::Influence, text, Vec::new(), (x, y));
+        crate::faith::guide_omen(self, crate::faith::Power::Blight, (x, y), false);
         Ok(())
     }
 
@@ -1574,6 +1926,7 @@ impl World {
         let position = c.position();
         self.log(EventKind::Influence, text, vec![citizen], position);
         society::raise_awareness(self, position, 12, 5.0);
+        crate::faith::guide_omen(self, crate::faith::Power::Bless, position, false);
         Ok(())
     }
 
@@ -1589,6 +1942,7 @@ impl World {
         let name = self.citizen_index(id).map(|i| self.citizens[i].name.clone()).unwrap_or_default();
         let text = format!("A stranger, {name}, appeared at ({}, {})", position.0, position.1);
         self.log(EventKind::Influence, text, vec![id], position);
+        crate::faith::guide_omen(self, crate::faith::Power::Stranger, position, false);
         Ok(())
     }
 
@@ -1642,6 +1996,7 @@ impl World {
         let text = format!("A meteor struck near ({x}, {y})");
         self.log(EventKind::Influence, text, hurt, (x, y));
         society::raise_awareness(self, (x, y), 12, 8.0);
+        crate::faith::guide_omen(self, crate::faith::Power::Meteor, (x, y), false);
         Ok(())
     }
 

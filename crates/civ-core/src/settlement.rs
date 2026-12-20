@@ -22,6 +22,10 @@ pub enum BuildingKind {
     Generator,
     Tower,
     Machine,
+    Wonder,
+    Temple,
+    Market,
+    Institution,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,6 +86,60 @@ pub struct SettlementView {
     pub progress: Vec<TechProgress>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub energy: Option<crate::cosmos::SettlementEnergy>,
+    #[serde(default)]
+    pub faith: i8,
+    #[serde(default)]
+    pub founded_year: u64,
+    #[serde(default)]
+    pub peak_population: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exonyms: Vec<crate::language::Exonym>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guilds: Vec<crate::houses::GuildView>,
+    #[serde(default)]
+    pub translators: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub religion: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub temple: bool,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub priests: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub currency: Option<crate::commerce::Currency>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub market: bool,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub trade_volume: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prices: Option<crate::commerce::Prices>,
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub wealth_spread: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub richest: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub crafts: Vec<crate::crafts::CraftView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub defences: Vec<crate::disasters::Defence>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub nomadic: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camp: Option<[u16; 2]>,
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub people: u8,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub sick: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quarantine: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub league: Option<u32>,
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
+}
+
+fn is_zero_u8(value: &u8) -> bool {
+    *value == 0
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,9 +189,20 @@ pub(crate) struct Settlement {
     pub festival_until: u64,
     pub last_raid_tick: Option<u64>,
     pub knowledge: Knowledge,
+    pub faith: i16,
+    pub last_trades: BTreeMap<u32, u64>,
+    pub peak_population: u32,
+    pub founded: u64,
+    pub dilemma_season: Option<u64>,
+    pub taboo_tested: Option<u64>,
+    pub taboo_doubt: u8,
 }
 
 impl Settlement {
+    pub fn policy(&self) -> PolicyWeights {
+        crate::culture::biased(self.weights, &self.culture)
+    }
+
     pub fn relation(&self, other: u32) -> i8 {
         self.relations.get(&other).copied().unwrap_or(0)
     }
@@ -311,11 +380,25 @@ pub(crate) fn found(world: &mut World, cluster: &[(u32, (u16, u16))]) -> bool {
         .max_by_key(|(origin, (count, _))| (*count, std::cmp::Reverse(**origin)))
         .map(|(origin, (_, schism))| (*origin, *schism));
     let mut rng = world.rng.clone();
-    let (weights, culture) = match parent.and_then(|(origin, _)| world.settlement(origin)) {
+    let (weights, mut culture) = match parent.and_then(|(origin, _)| world.settlement(origin)) {
         Some(mother) => (mother.weights.mutated(&mut rng, MUTATION_SIGMA), mother.culture.drifted(&mut rng)),
         None => (PolicyWeights::average(&founder_weights), Culture::new(&mut rng)),
     };
     world.rng = rng;
+    if parent.is_some() {
+        crate::culture::mutate_daughter(&mut culture, world.config.seed, id, world.tick);
+    } else {
+        crate::culture::seed_new(&mut culture, world.config.seed, id, world.tick);
+    }
+    let origin_ids: Vec<u32> = origins.keys().copied().collect();
+    let (name, weights) = match crate::disasters::refound(world, &origin_ids) {
+        Some((refounded, old_culture, old_weights)) => {
+            culture = old_culture;
+            (refounded, old_weights)
+        }
+        _ => (crate::language::local_place_name(world, &name, &culture.dialect), weights),
+    };
+    crate::herds::cradle_culture(world, &founder_indices, &mut culture, id);
     let others: Vec<u32> = world.settlements.iter().map(|s| s.id).collect();
     let mut relations = BTreeMap::new();
     for other in others {
@@ -365,6 +448,13 @@ pub(crate) fn found(world: &mut World, cluster: &[(u32, (u16, u16))]) -> bool {
         festival_until: 0,
         last_raid_tick: None,
         knowledge,
+        faith: 0,
+        last_trades: BTreeMap::new(),
+        peak_population: 0,
+        founded: world.tick,
+        dilemma_season: None,
+        taboo_tested: None,
+        taboo_doubt: 0,
     });
     for (other, value) in relations {
         if let Some(index) = world.settlement_index(other) {
@@ -394,7 +484,7 @@ pub(crate) fn found(world: &mut World, cluster: &[(u32, (u16, u16))]) -> bool {
             founders.push(citizen.id);
         }
     }
-    let text = format!("{} was founded by {} households", name, cluster.len());
+    let text = format!("{} was founded by {}", name, crate::text::count(cluster.len() as u64, "household", "households"));
     founders.truncate(12);
     world.log(EventKind::SettlementFounded, text.clone(), founders, center);
     let title = match parent.and_then(|(origin, _)| world.settlement(origin)) {
@@ -464,7 +554,8 @@ fn sync_membership(world: &mut World) {
 
 pub(crate) fn food_capacity(world: &World, settlement: u32, members: u32) -> u32 {
     let base = 40 + 12 * members;
-    if settlement_knows(world, settlement, Tech::Pottery) { base * 3 / 2 } else { base }
+    let pottery = if settlement_knows(world, settlement, Tech::Pottery) { base * 3 / 2 } else { base };
+    if crate::wonders::has(world, settlement, crate::wonders::WonderKind::GreatGranary) { pottery * 3 / 2 } else { pottery }
 }
 
 pub(crate) fn settlement_knows(world: &World, settlement: u32, tech: Tech) -> bool {
@@ -579,8 +670,13 @@ fn spoil_food(world: &mut World) {
         .iter()
         .map(|s| food_capacity(world, s.id, population_of(world, s.id)))
         .collect();
-    for (settlement, capacity) in world.settlements.iter_mut().zip(capacities) {
-        let rate = if settlement.knowledge.known.has(Tech::Pottery) { 6 } else { 20 };
+    let granaries: Vec<bool> = world
+        .settlements
+        .iter()
+        .map(|s| crate::wonders::has(world, s.id, crate::wonders::WonderKind::GreatGranary))
+        .collect();
+    for ((settlement, capacity), granary) in world.settlements.iter_mut().zip(capacities).zip(granaries) {
+        let rate = if settlement.knowledge.known.has(Tech::Pottery) { 6 } else { 20 } / if granary { 2 } else { 1 };
         if settlement.food > capacity {
             settlement.food = capacity + (settlement.food - capacity) * 3 / 4;
         }
@@ -633,6 +729,9 @@ fn remove_empty(world: &mut World) {
         let text = format!("{} was abandoned", settlement.name);
         world.log(EventKind::Migration, text.clone(), Vec::new(), settlement.center);
         chronicle::record(world, format!("{} fell", settlement.name), text);
+        crate::lore::on_abandoned(world, &settlement);
+        crate::realm::on_abandoned(world, id);
+        crate::saga::on_abandoned(world, id);
     }
 }
 
@@ -653,6 +752,7 @@ pub(crate) fn elect_leader(world: &mut World, id: u32, seasonal: bool) {
     }
     let recent: Vec<u32> = world.settlements[settlement_index].recent_leaders.iter().rev().take(2).copied().collect();
     let mut best: Option<(f32, usize)> = None;
+    let mut second: Option<(f32, usize)> = None;
     for &candidate in &members {
         let candidate_id = world.citizens[candidate].id;
         if world.citizens[candidate].is_agent() && recent.contains(&candidate_id) {
@@ -668,13 +768,17 @@ pub(crate) fn elect_leader(world: &mut World, id: u32, seasonal: bool) {
         let c = &world.citizens[candidate];
         let score = c.skills.get(SkillKind::Leadership) + c.personality.ambition * 20.0 + average * 0.5;
         if best.is_none_or(|(s, _)| score > s) {
+            second = best;
             best = Some((score, candidate));
+        } else if second.is_none_or(|(s, _)| score > s) {
+            second = Some((score, candidate));
         }
     }
-    let Some((_, winner)) = best else {
+    let Some((best_score, winner)) = best else {
         world.settlements[settlement_index].leader = None;
         return;
     };
+    let runner_up = second.filter(|(score, _)| *score >= best_score * 0.85).map(|(_, index)| world.citizens[index].id);
     let winner_id = world.citizens[winner].id;
     let previous = world.settlements[settlement_index].leader;
     if seasonal || previous.is_none() {
@@ -700,6 +804,7 @@ pub(crate) fn elect_leader(world: &mut World, id: u32, seasonal: bool) {
         let position = citizen.position();
         world.log(EventKind::LeaderChosen, text, vec![winner_id], position);
         society::on_new_leader(world, id, winner_id);
+        crate::rivalry::on_new_leader(world, id, winner_id, previous, runner_up);
     }
     choose_rule(world, id);
 }
@@ -734,7 +839,7 @@ pub(crate) fn choose_rule(world: &mut World, id: u32) {
     if rule == Rule::Expand && homeless == 0 && generosity > 0.7 {
         rule = Rule::ShareFood;
     }
-    if rule == Rule::Expand && homeless == 0 && world.settlements[index].weights.share_vs_hoard > 0.7 {
+    if rule == Rule::Expand && homeless == 0 && world.settlements[index].policy().share_vs_hoard > 0.7 {
         rule = Rule::ShareFood;
     }
     if world.settlements[index].rule != Some(rule) {
@@ -788,7 +893,9 @@ fn watch_food(world: &mut World) {
             let text = format!("Famine grips {}", settlement.name);
             let center = settlement.center;
             world.log(EventKind::Famine, text, Vec::new(), center);
+            crate::culture::famine_dilemma(world, id, season_index);
         }
+        crate::culture::test_taboo(world, id, season_index);
         if world.settlements[index].low_food_days >= days_per_season {
             world.settlements[index].low_food_days = 0;
             migrate(world, id);
@@ -1008,7 +1115,9 @@ fn trade(world: &mut World) {
             if !first.has(Tech::Trade) && !second.has(Tech::Trade) {
                 continue;
             }
-            let range = if first.has(Tech::Radio) && second.has(Tech::Radio) { i32::MAX } else { 60 };
+            let lit = crate::wonders::has(world, world.settlements[a].id, crate::wonders::WonderKind::Lighthouse)
+                || crate::wonders::has(world, world.settlements[b].id, crate::wonders::WonderKind::Lighthouse);
+            let range = if first.has(Tech::Radio) && second.has(Tech::Radio) { i32::MAX } else if lit { 90 } else { 60 };
             if chebyshev(world.settlements[a].center, world.settlements[b].center) > range {
                 continue;
             }
@@ -1017,6 +1126,9 @@ fn trade(world: &mut World) {
                 continue;
             }
             if world.settlements[a].rule == Some(Rule::Quarantine) || world.settlements[b].rule == Some(Rule::Quarantine) {
+                continue;
+            }
+            if crate::outbreak::closed(world, world.settlements[a].id) || crate::outbreak::closed(world, id_b) || crate::diplomacy::at_war(world, world.settlements[a].id, id_b) {
                 continue;
             }
             for (giver, taker) in [(a, b), (b, a)] {
@@ -1059,7 +1171,9 @@ fn try_trade(world: &mut World, giver: usize, taker: usize) -> bool {
     }
     let skill = leader_trading(world, giver).max(leader_trading(world, taker));
     let base = giver_surplus.min(-taker_surplus).min(40).min(goods_surplus);
-    let food_amount = ((base as f32) * (1.0 + skill / 100.0)).min(giver_surplus as f32) as u32;
+    let (giver_id, taker_id) = (world.settlements[giver].id, world.settlements[taker].id);
+    let spoken = crate::language::translator_bonus(world, giver_id, taker_id) + crate::commerce::currency_bonus(world, giver_id, taker_id);
+    let food_amount = ((base as f32) * (1.0 + skill / 100.0 + spoken)).min(giver_surplus as f32) as u32;
     let goods_amount = base as u32;
     if food_amount == 0 || goods_amount == 0 {
         return false;
@@ -1084,13 +1198,15 @@ fn try_trade(world: &mut World, giver: usize, taker: usize) -> bool {
     );
     let position = world.settlements[giver].center;
     world.log(EventKind::Trade, text, Vec::new(), position);
-    let giver_id = world.settlements[giver].id;
-    let taker_id = world.settlements[taker].id;
+    let tick = world.tick;
+    world.settlements[giver].last_trades.insert(taker_id, tick);
+    world.settlements[taker].last_trades.insert(giver_id, tick);
     world.counters.trades += 1;
     trade_knowledge(world, giver_id, taker_id);
     adjust_relation(world, giver_id, taker_id, 6);
     society::spread_culture(world, giver_id, taker_id);
     shocks::spread_by_trade(world, giver_id, taker_id);
+    crate::commerce::on_trade(world, giver_id, taker_id, food_amount, goods_amount);
     true
 }
 
@@ -1147,6 +1263,8 @@ pub(crate) fn assign_occupations(world: &mut World) {
     for id in ids {
         assign_settlement(world, id);
     }
+    crate::language::assign_translators(world);
+    crate::realm::assign_roles(world);
 }
 
 fn assign_settlement(world: &mut World, id: u32) {
@@ -1177,7 +1295,7 @@ fn assign_settlement(world: &mut World, id: u32) {
         .sum();
     let food_per_head = (world.settlements[index].food + inventory_food) as f32 / members.max(1) as f32;
     let bias = directive::occupation_bias(world, id);
-    let weights = world.settlements[index].weights;
+    let weights = world.settlements[index].policy();
     let n = members;
     let adults = workers.len();
     let expand = rule == Some(Rule::Expand);
@@ -1259,7 +1377,13 @@ fn assign_settlement(world: &mut World, id: u32) {
 
 pub(crate) fn settlement_view(world: &World, settlement: &Settlement) -> SettlementView {
     let round = |value: f32| (value * 1000.0).round() / 1000.0;
-    let genes = settlement.weights.genes();
+    let genes = settlement.policy().genes();
+    let economy = world.realm.commerce.economies.get(&settlement.id);
+    let (wealth_spread, richest) = if economy.is_some_and(|e| e.currency.is_some()) {
+        crate::commerce::wealth_of(world, settlement.id)
+    } else {
+        (0, None)
+    };
     SettlementView {
         id: settlement.id,
         name: settlement.name.clone(),
@@ -1273,7 +1397,7 @@ pub(crate) fn settlement_view(world: &World, settlement: &Settlement) -> Settlem
         y: settlement.center.1,
         awareness: settlement.awareness.clamp(0.0, 100.0).round() as u8,
         factions: society::faction_counts(world, settlement.id),
-        culture: settlement.culture.view(),
+        culture: crate::culture::view(world, settlement),
         relations: settlement.relations.iter().map(|(id, value)| RelationView { id: *id, value: *value }).collect(),
         policy: PolicyWeights::from_genes([round(genes[0]), round(genes[1]), round(genes[2]), round(genes[3]), round(genes[4])]),
         records: settlement.records,
@@ -1282,6 +1406,33 @@ pub(crate) fn settlement_view(world: &World, settlement: &Settlement) -> Settlem
         known: settlement.knowledge.known.techs(),
         progress: tech::progress_view(&settlement.knowledge, world.tech.sailing_enabled),
         energy: crate::cosmos::settlement_energy(world, settlement.id),
+        faith: settlement.faith.clamp(-100, 100) as i8,
+        founded_year: crate::lore::year_of(world, settlement.founded),
+        peak_population: settlement.peak_population,
+        exonyms: crate::language::exonyms(world, settlement),
+        guilds: crate::houses::guild_views(world, settlement.id),
+        translators: world
+            .citizens
+            .iter()
+            .filter(|c| c.alive && c.settlement == Some(settlement.id) && c.occupation == Occupation::Translator)
+            .count() as u32,
+            religion: world.realm.faith.of.get(&settlement.id).copied(),
+            temple: crate::faith::has_temple(world, settlement.id),
+            priests: crate::faith::priests(world, settlement.id),
+            currency: economy.and_then(|e| e.currency),
+            market: economy.is_some_and(|e| e.market.is_some()),
+            trade_volume: economy.map_or(0, |e| e.volume),
+            prices: crate::commerce::prices(world, settlement.id),
+            wealth_spread,
+            richest,
+            crafts: crate::crafts::views(world, settlement.id),
+            defences: crate::disasters::defences(world, settlement.id),
+            nomadic: world.realm.wilds.nomads.contains(&settlement.id),
+            camp: crate::herds::camp(world, settlement.id),
+            people: crate::herds::people_of_settlement(world, settlement.id),
+            sick: crate::outbreak::sick_in(world, settlement.id),
+            quarantine: crate::outbreak::closed(world, settlement.id),
+            league: crate::diplomacy::league_of(world, settlement.id),
     }
 }
 
@@ -1310,7 +1461,7 @@ pub(crate) fn send_settlers(world: &mut World) {
         if settlement.settler_cooldown > tick || world.settlements.len() >= 8 {
             continue;
         }
-        let explore = settlement.weights.explore_vs_stay;
+        let explore = settlement.policy().explore_vs_stay;
         let members = population_of(world, id) as usize;
         let threshold = (34.0 - explore * 20.0) as usize;
         if members < threshold || food_per_head(world, id) < 5.0 {
@@ -1373,7 +1524,7 @@ pub(crate) fn send_settlers(world: &mut World) {
         if ids_moved.is_empty() {
             continue;
         }
-        let text = format!("{} settlers set out from {} to found a daughter settlement", ids_moved.len(), name);
+        let text = format!("{} set out from {} to found a daughter settlement", crate::text::count(ids_moved.len() as u64, "settler", "settlers"), name);
         world.log(EventKind::Migration, text, ids_moved, center);
     }
 }

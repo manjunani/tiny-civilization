@@ -68,5 +68,5 @@ fn directive_fingerprint() -> u64 {
 #[test]
 fn island_runs_match_the_recorded_fingerprints() {
     let observed = [freedom_fingerprint(7, 6000), freedom_fingerprint(42, 6000), directive_fingerprint()];
-    assert_eq!(observed, [3008405648406929018, 12730538068277069028, 15695890739846453320]);
+    assert_eq!(observed, [4120022575481983877, 1637670480482619736, 16627307629727618191]);
 }

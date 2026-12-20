@@ -520,7 +520,7 @@ fn messages(cosmos: &mut Cosmos) {
                     let id = cosmos.galaxy.as_ref().map_or(0, |g| g.fronts[front]);
                     let name = cosmos.colony(id).map_or_else(String::new, |c| c.name.clone());
                     let years = (turn - message.sent) * YEARS_PER_TURN;
-                    let text = format!("A beacon from {name} is heard at Sol, {years} years after it was sent");
+                    let text = format!("A beacon from {name} is heard at Sol, {} after it was sent", crate::text::count(u64::from(years), "year", "years"));
                     cosmos.event(EventKind::FirstSignal, text, Some(id), None, None, Some(u32::from(message.from)));
                 }
             }

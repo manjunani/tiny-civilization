@@ -33,6 +33,28 @@ pub fn is_unsafe_char(c: char) -> bool {
     c.is_control() || is_format_char(c) || is_line_separator(c)
 }
 
+pub fn count(n: impl Into<u64>, singular: &str, plural: &str) -> String {
+    let n = n.into();
+    format!("{n} {}", if n == 1 { singular } else { plural })
+}
+
+pub fn humanize(name: &str) -> String {
+    let mut out = String::with_capacity(name.len() + 4);
+    for (at, c) in name.chars().enumerate() {
+        if at > 0 && c.is_ascii_uppercase() {
+            out.push(' ');
+            out.push(c.to_ascii_lowercase());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+pub fn humanize_debug<T: std::fmt::Debug>(value: &T) -> String {
+    humanize(&format!("{value:?}"))
+}
+
 pub fn scrub_word(text: &str, word: &str, with: &str) -> Option<String> {
     if word.is_empty() || !text.contains(word) {
         return None;
@@ -71,6 +93,22 @@ mod tests {
             assert!(!is_unsafe_char(c), "{c}");
         }
         assert!(is_unsafe_char('\u{0007}'));
+    }
+
+    #[test]
+    fn counts_agree_with_their_nouns() {
+        assert_eq!(count(1u32, "settlement", "settlements"), "1 settlement");
+        assert_eq!(count(0u32, "settlement", "settlements"), "0 settlements");
+        assert_eq!(count(2u64, "birth", "births"), "2 births");
+        assert_eq!(count(1u8, "person", "people"), "1 person");
+    }
+
+    #[test]
+    fn enum_names_read_as_words() {
+        assert_eq!(humanize("CropFailure"), "Crop failure");
+        assert_eq!(humanize("SelfImproving"), "Self improving");
+        assert_eq!(humanize("Plague"), "Plague");
+        assert_eq!(humanize_debug(&Some(1)), "Some(1)");
     }
 
     #[test]

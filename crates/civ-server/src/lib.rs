@@ -1,11 +1,15 @@
 pub mod budget;
 pub mod clients;
 pub mod contact;
+pub mod delta;
 pub mod error;
 mod join_txt;
 pub mod limits;
+pub mod passport;
+pub mod polls;
 pub mod random;
 mod routes;
+pub mod schema;
 pub mod serve;
 pub mod settings;
 pub mod sim;
@@ -23,13 +27,14 @@ use axum::http::{Method, header};
 use axum::middleware::{from_fn, from_fn_with_state};
 use axum::routing::{get, post};
 use tokio::sync::{Semaphore, broadcast, watch};
+use tower_http::compression::CompressionLayer;
 use tower_http::cors::{Any, CorsLayer};
 
 use budget::Egress;
 use clients::{ClientLimits, Clients};
 use limits::TokenBucket;
 use tokens::TokenTable;
-use views::Shelf;
+use views::{Cached, Shelf};
 
 pub use serve::{ConnectionLimits, serve};
 pub use settings::{Mode, Settings};
@@ -45,7 +50,9 @@ pub struct AppState {
     pub settings: Arc<Settings>,
     pub frames: broadcast::Sender<Utf8Bytes>,
     pub shutdown: watch::Receiver<bool>,
-    pub join_txt: Arc<str>,
+    pub join_txt: Cached,
+    pub schema: Cached,
+    pub action_ids: Arc<AtomicU64>,
     pub shelf: Arc<Shelf>,
     pub tokens: Arc<TokenTable>,
     pub joins: Arc<TokenBucket>,
@@ -79,12 +86,15 @@ impl Server {
             shelf: Arc::clone(&shelf),
             egress: Arc::clone(&egress),
         });
-        let join_txt: Arc<str> = Arc::from(join_txt::render(&settings));
+        let join_txt = Cached::new(Arc::from(join_txt::render(&settings)));
+        let schema = Cached::new(Arc::from(schema::document().to_string()));
         let state = AppState {
             sim,
             frames,
             shutdown: shutdown_rx,
             join_txt,
+            schema,
+            action_ids: Arc::new(AtomicU64::new(0)),
             shelf,
             tokens,
             joins: Arc::new(TokenBucket::per_minute(settings.joins_per_minute, settings.join_burst)),
@@ -125,20 +135,26 @@ pub fn router(state: AppState) -> Router {
         .route("/api/frame", get(routes::frame))
         .route("/api/citizens/{id}", get(routes::citizen))
         .route("/api/chronicle", get(routes::chronicle))
+        .route("/api/chronicle/recap", get(routes::recap))
+        .route("/api/chronicle/arcs", get(routes::story))
         .route("/api/agents", get(routes::agents))
+        .route("/api/agents/schema", get(routes::schema))
         .route("/api/contact", get(routes::contact))
-        .route("/ws", get(routes::spectate))
         .route_layer(from_fn_with_state(state.clone(), routes::limit_reads));
+    let spectators = Router::new().route("/ws", get(routes::spectate)).route_layer(from_fn_with_state(state.clone(), routes::limit_reads));
     let agent_api = Router::new()
         .route("/health", get(routes::health))
         .route("/api/agents/join", post(routes::join))
         .route("/api/agents/observe", get(routes::observe))
         .route("/api/agents/act", post(routes::act))
+        .route("/api/agents/me/last-action", get(routes::last_action))
         .route("/api/agents/leave", post(routes::leave))
         .route("/api/operator/command", post(routes::operator_command));
     Router::new()
         .merge(public_views)
         .merge(agent_api)
+        .layer(CompressionLayer::new().gzip(true).br(true))
+        .merge(spectators)
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .layer(from_fn_with_state(state.clone(), routes::limit_time))
         .layer(from_fn_with_state(state.clone(), routes::identify))

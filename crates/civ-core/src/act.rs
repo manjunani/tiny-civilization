@@ -115,6 +115,9 @@ fn rivalry(world: &mut World, a: usize, b: usize) {
     world.citizens[a].adjust_affinity(id_b, delta);
     world.citizens[b].adjust_affinity(id_a, delta);
     world.rivalries_today += 1;
+    crate::rivalry::quarrel(world, id_a, id_b, if aggression > 0.6 { 2 } else { 1 });
+    let (home_a, home_b) = (world.citizens[a].settlement, world.citizens[b].settlement);
+    crate::diplomacy::patch_quarrel(world, home_a, home_b);
     if world.rng.chance(0.05) {
         let tick = world.tick;
         let other_name = world.citizens[b].name.clone();

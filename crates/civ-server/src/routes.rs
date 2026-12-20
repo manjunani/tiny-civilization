@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 use axum::body::Bytes;
 use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket, WebSocketUpgrade, close_code};
 use axum::extract::{Extension, Path, Request, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use civ_core::{AgentAction, Command};
@@ -14,21 +14,26 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::sync::OwnedSemaphorePermit;
 use tokio::sync::broadcast::error::RecvError;
-use tokio::time::{Duration, Instant, MissedTickBehavior, interval_at, timeout};
+use tokio::sync::oneshot;
+use tokio::time::{Duration, Instant, MissedTickBehavior, interval_at, timeout, timeout_at};
 
 use crate::AppState;
-use crate::budget::{BUDGET_REACHED, BUDGET_REASON, Level, MEBIBYTE};
+use crate::budget::{BUDGET_REACHED, BUDGET_REASON, Level};
 use crate::clients::{ClientKey, Limit, SpectatorSlot, client_key};
 use crate::error::ApiError;
 use crate::limits::retry_after_seconds;
 use crate::random;
 use crate::settings::{MAX_TOKEN_LEN, Mode};
+use crate::sim::{ActReply, ActionRecord, ActionStatus, PassportRequest};
 use crate::text;
+use crate::views::{Cached, Since};
 
 const FREEDOM_COMMANDS: [&str; 1] = ["SetFirewall"];
-const SERVER_FORBIDDEN_COMMANDS: [&str; 2] = ["GrantTech", "EnterEons"];
+const SERVER_FORBIDDEN_COMMANDS: [&str; 3] = ["GrantTech", "EnterEons", "OpenCapsule"];
 const OPEN_WHEN_OVER_BUDGET: [&str; 1] = ["/"];
 const BUDGET_CHECK_PERIOD: Duration = Duration::from_secs(1);
+const VOTE_GAP: Duration = Duration::from_secs(1);
+const VOTE_TOO_FAST: &str = "one vote a second; try again";
 pub const IDLE_REASON: &str = "idle";
 
 pub fn idle_message(idle: Duration) -> String {
@@ -46,10 +51,19 @@ fn over_budget(state: &AppState) -> bool {
 }
 
 #[derive(Deserialize)]
+#[serde(untagged)]
+enum PassportField {
+    Wanted(bool),
+    Token(String),
+}
+
+#[derive(Deserialize)]
 struct JoinRequest {
     name: String,
     #[serde(default)]
     skills: BTreeMap<String, u8>,
+    #[serde(default)]
+    passport: Option<PassportField>,
 }
 
 fn ok() -> Json {
@@ -157,42 +171,29 @@ pub async fn limit_reads(State(state): State<AppState>, request: Request, next: 
 pub async fn banner(State(state): State<AppState>) -> Response {
     let status = state.shelf.status();
     let settings = &state.settings;
-    let counters = status.counters;
-    let limited = counters.rate_limited + state.throttled.load(Ordering::Relaxed);
-    let usage = state.egress.usage();
+    let level = state.egress.level();
     let body = format!(
         "Tiny Civilization\n\
          A sealed miniature world that lives only in memory. Nothing is stored; a restart ends it.\n\
          \n\
          mode: {mode}\n\
          tick: {tick}\n\
-         agents: {agents}/{max_agents}\n\
+         agents: {agents}/{max_agents} active, {dormant} dormant\n\
          spectators: {spectators}/{max_spectators}\n\
-         bandwidth today (UTC): {used_mb:.1} MB of {budget_mb} MB, {level}\n\
+         bandwidth: {level}\n\
          \n\
          AI agents: read {base}/join.txt\n\
-         Spectators: connect a WebSocket to {ws}/ws\n\
-         \n\
-         counters since start: joins {joins}, leaves {leaves}, idle timeouts {idle}, acts {acts}, observes {observes}, \
-         rate limited {limited}, operator commands {commands}, frames sent {frames}\n",
+         Spectators: connect a WebSocket to {ws}/ws\n",
         mode = settings.mode.as_str(),
         tick = status.tick,
         agents = status.agents,
+        dormant = status.dormant,
         max_agents = settings.max_agents,
         spectators = status.spectators,
         max_spectators = settings.max_spectators,
-        used_mb = usage.bytes_today as f64 / MEBIBYTE as f64,
-        budget_mb = usage.budget_bytes / MEBIBYTE,
-        level = usage.level.as_str(),
+        level = level.as_str(),
         base = settings.public_url,
         ws = settings.public_url.replacen("http", "ws", 1),
-        joins = counters.joins,
-        leaves = counters.leaves,
-        idle = counters.idle_timeouts,
-        acts = counters.acts,
-        observes = counters.observes,
-        commands = counters.operator_commands,
-        frames = counters.frames_sent,
     );
     plain_text(body)
 }
@@ -200,32 +201,76 @@ pub async fn banner(State(state): State<AppState>) -> Response {
 pub async fn health(State(state): State<AppState>) -> Response {
     let status = state.shelf.status();
     let stalled = state.shelf.stalled_for(Instant::now());
-    let mode = state.settings.mode.as_str();
-    let egress = state.egress.usage();
     if stalled >= state.settings.stall_after() {
-        let body = json!({
-            "ok": false,
-            "tick": status.tick,
-            "agents": status.agents,
-            "mode": mode,
-            "egress": egress,
-            "error": "the world has stopped ticking",
-        });
+        let body = json!({ "ok": false, "tick": status.tick, "agents": status.agents, "error": "the world has stopped ticking" });
         return (StatusCode::SERVICE_UNAVAILABLE, axum::Json(body)).into_response();
     }
-    axum::Json(json!({ "ok": true, "tick": status.tick, "agents": status.agents, "mode": mode, "egress": egress })).into_response()
+    axum::Json(json!({ "ok": true, "tick": status.tick, "agents": status.agents })).into_response()
 }
 
-pub async fn join_txt(State(state): State<AppState>) -> Response {
-    plain_text(state.join_txt.to_string())
+fn matches_etag(headers: &HeaderMap, etag: &str) -> bool {
+    headers.get_all(header::IF_NONE_MATCH).iter().filter_map(|value| value.to_str().ok()).any(|value| {
+        value.split(',').map(str::trim).any(|candidate| candidate == "*" || candidate.trim_start_matches("W/") == etag)
+    })
 }
 
-pub async fn world(State(state): State<AppState>) -> Response {
-    Json(state.shelf.terrain().await).into_response()
+fn cached(headers: &HeaderMap, entry: &Cached, content_type: &'static str) -> Response {
+    let mut response = if matches_etag(headers, &entry.etag) {
+        StatusCode::NOT_MODIFIED.into_response()
+    } else {
+        let mut response = entry.body.to_string().into_response();
+        response.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+        response
+    };
+    if let Ok(etag) = HeaderValue::from_str(&entry.etag) {
+        response.headers_mut().insert(header::ETAG, etag);
+    }
+    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    response
 }
 
-pub async fn frame(State(state): State<AppState>) -> Response {
-    Json(state.shelf.frame().await).into_response()
+fn cached_json(headers: &HeaderMap, entry: &Cached) -> Response {
+    cached(headers, entry, "application/json")
+}
+
+pub async fn join_txt(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    cached(&headers, &state.join_txt, "text/plain; charset=utf-8")
+}
+
+pub async fn schema(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    cached_json(&headers, &state.schema)
+}
+
+pub async fn world(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    cached_json(&headers, &state.shelf.terrain().await)
+}
+
+pub fn parse_since(query: Option<&str>) -> Result<Option<Since>, ApiError> {
+    let mut found = None;
+    for pair in query.unwrap_or_default().split('&').filter(|pair| !pair.is_empty()) {
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let wrap: fn(u64) -> Since = match key {
+            "since_event" => Since::Event,
+            "since" => Since::Tick,
+            _ => continue,
+        };
+        let number = value.parse::<u64>().map_err(|_| ApiError::bad_request(format!("{key} must be a whole number, got '{value}'")))?;
+        if found.is_some() {
+            return Err(ApiError::bad_request("use one of since_event or since, not both"));
+        }
+        found = Some(wrap(number));
+    }
+    Ok(found)
+}
+
+pub async fn frame(State(state): State<AppState>, headers: HeaderMap, uri: Uri) -> Result<Response, ApiError> {
+    let since = parse_since(uri.query())?;
+    let cache = state.shelf.frame().await;
+    let (Some(since), Some(_)) = (since, cache.frame.as_ref()) else {
+        return Ok(cached_json(&headers, &cache.default));
+    };
+    let body = cache.since_reply(since).ok_or_else(|| ApiError::internal("could not serialise the frame"))?;
+    Ok(cached_json(&headers, &Cached::new(Arc::from(body))))
 }
 
 pub async fn citizen(State(state): State<AppState>, Path(id): Path<u32>) -> Result<Response, ApiError> {
@@ -233,16 +278,24 @@ pub async fn citizen(State(state): State<AppState>, Path(id): Path<u32>) -> Resu
     Ok(Json(Arc::from(detail)).into_response())
 }
 
-pub async fn chronicle(State(state): State<AppState>) -> Response {
-    Json(state.shelf.chronicle().await).into_response()
+pub async fn chronicle(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    cached_json(&headers, &state.shelf.chronicle().await)
 }
 
-pub async fn agents(State(state): State<AppState>) -> Response {
-    Json(state.shelf.agents()).into_response()
+pub async fn story(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    cached_json(&headers, &state.shelf.story().await)
 }
 
-pub async fn contact(State(state): State<AppState>) -> Response {
-    Json(state.shelf.contact()).into_response()
+pub async fn recap(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    cached_json(&headers, &state.shelf.recap().await)
+}
+
+pub async fn agents(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    cached_json(&headers, &state.shelf.agents())
+}
+
+pub async fn contact(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    cached_json(&headers, &state.shelf.contact())
 }
 
 pub async fn join(State(state): State<AppState>, Extension(client): Extension<ClientKey>, body: Bytes) -> Result<Response, ApiError> {
@@ -258,9 +311,17 @@ pub async fn join(State(state): State<AppState>, Extension(client): Extension<Cl
         state.throttled.fetch_add(1, Ordering::Relaxed);
         return Err(ApiError::too_many_after(format!("too many joins right now; try again in {seconds} s"), seconds));
     }
+    let passport = match request.passport {
+        None | Some(PassportField::Wanted(false)) => PassportRequest::None,
+        Some(PassportField::Wanted(true)) => PassportRequest::Fresh,
+        Some(PassportField::Token(token)) if token.len() > crate::passport::PASSPORT_TOKEN_MAX => {
+            return Err(ApiError::bad_request(format!("passport is longer than {} characters", crate::passport::PASSPORT_TOKEN_MAX)));
+        }
+        Some(PassportField::Token(token)) => PassportRequest::Present(token),
+    };
     let token = random::token().map_err(|_| ApiError::internal("could not read the OS RNG"))?;
     let now = Instant::now();
-    let receipt = state.sim.call(move |sim| sim.join(client, name, request.skills, token, now)).await??;
+    let receipt = state.sim.call(move |sim| sim.join_with(client, name, request.skills, token, passport, now)).await??;
     Ok((StatusCode::CREATED, axum::Json(receipt)).into_response())
 }
 
@@ -271,19 +332,88 @@ pub async fn observe(State(state): State<AppState>, headers: HeaderMap) -> Resul
     Ok(axum::Json(observation).into_response())
 }
 
-pub async fn act(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Result<Response, ApiError> {
+pub async fn last_action(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, ApiError> {
     let agent_id = agent_id(&state, &headers)?;
-    let action = AgentAction::from_json(body_text(&body)?).map_err(|error| ApiError::bad_request(format!("invalid action: {error}")))?;
-    let action = text::clean_action(action);
     let now = Instant::now();
-    state.sim.call(move |sim| sim.act(agent_id, action, now)).await??;
-    Ok(ok().into_response())
+    let last = state.sim.call(move |sim| sim.last_action(agent_id, now)).await??;
+    Ok(axum::Json(last).into_response())
+}
+
+async fn refuse_with_context(state: &AppState, agent_id: u32, deadline: Instant, error: ApiError) -> ApiError {
+    let now = Instant::now();
+    match timeout_at(deadline, state.sim.call(move |sim| sim.act_context(agent_id, now))).await {
+        Ok(Ok(Ok(extra))) => error.with_extra(extra),
+        _ => {
+            let mut extra = serde_json::Map::new();
+            extra.insert("tick".to_string(), json!(state.shelf.status().tick));
+            extra.insert("idle_seconds_left".to_string(), json!(state.settings.idle_timeout.as_secs()));
+            extra.insert("last_action_result".to_string(), Value::Null);
+            error.with_extra(extra)
+        }
+    }
+}
+
+fn not_yet_taken(state: &AppState, action_id: u64, action: &str) -> ActReply {
+    let tick = state.shelf.status().tick;
+    let record = ActionRecord {
+        action_id,
+        action: action.to_string(),
+        status: ActionStatus::Queued,
+        received_tick: tick,
+        applied_tick: None,
+        note: Some("the world is busy; the action waits in line. Check GET /api/agents/me/last-action before sending it again".to_string()),
+    };
+    ActReply {
+        ok: true,
+        status: ActionStatus::Queued,
+        action_id,
+        tick,
+        idle_seconds_left: state.settings.idle_timeout.as_secs(),
+        last_action_result: Some(record),
+        notice: None,
+    }
+}
+
+pub async fn act(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Result<Response, ApiError> {
+    let deadline = Instant::now() + state.settings.act_wait;
+    let agent_id = agent_id(&state, &headers)?;
+    let parsed = body_text(&body).and_then(|text| {
+        AgentAction::from_json(text).map_err(|error| ApiError::bad_request(format!("invalid action: {error}; see GET /api/agents/schema")))
+    });
+    let action = match parsed {
+        Ok(action) => text::clean_action(action),
+        Err(error) => return Err(refuse_with_context(&state, agent_id, deadline, error).await),
+    };
+    let kind = action.kind();
+    let action_id = state.action_ids.fetch_add(1, Ordering::Relaxed) + 1;
+    let (waiter, settled) = oneshot::channel::<ActionRecord>();
+    let now = Instant::now();
+    let accepted = timeout_at(deadline, state.sim.call(move |sim| sim.act(agent_id, action_id, action, now, waiter))).await;
+    let mut reply = match accepted {
+        Err(_) => {
+            let sim = state.sim.clone();
+            tokio::spawn(async move {
+                let _ = sim.call(|sim| sim.note_late_act()).await;
+            });
+            return Ok((StatusCode::ACCEPTED, axum::Json(not_yet_taken(&state, action_id, kind))).into_response());
+        }
+        Ok(result) => result??,
+    };
+    if reply.status == ActionStatus::Queued
+        && let Ok(Ok(record)) = timeout_at(deadline, settled).await
+    {
+        reply.status = record.status;
+        reply.tick = record.applied_tick.unwrap_or(reply.tick);
+        reply.last_action_result = Some(record);
+    }
+    let code = if reply.status == ActionStatus::Queued { StatusCode::ACCEPTED } else { StatusCode::OK };
+    Ok((code, axum::Json(reply)).into_response())
 }
 
 pub async fn leave(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, ApiError> {
     let agent_id = agent_id(&state, &headers)?;
-    state.sim.call(move |sim| sim.leave(agent_id)).await??;
-    Ok(ok().into_response())
+    let receipt = state.sim.call(move |sim| sim.leave(agent_id)).await??;
+    Ok(axum::Json(receipt).into_response())
 }
 
 pub async fn operator_command(
@@ -329,7 +459,7 @@ pub async fn spectate(State(state): State<AppState>, Extension(client): Extensio
     let Ok(permit) = Arc::clone(&state.spectators).try_acquire_owned() else {
         return ApiError::unavailable("too many spectators right now").into_response();
     };
-    upgrade.max_message_size(4096).max_frame_size(4096).on_upgrade(move |socket| watch_world(socket, state, permit, slot))
+    upgrade.max_message_size(4096).max_frame_size(4096).on_upgrade(move |socket| watch_world(socket, state, permit, slot, client))
 }
 
 async fn send_within(socket: &mut WebSocket, message: Message, limit: tokio::time::Duration) -> bool {
@@ -343,15 +473,53 @@ async fn farewell(socket: &mut WebSocket, reason: &'static str, message: &str, l
     }
 }
 
-async fn watch_world(mut socket: WebSocket, state: AppState, permit: OwnedSemaphorePermit, slot: SpectatorSlot) {
+#[derive(Deserialize)]
+struct Vote {
+    #[serde(rename = "type")]
+    kind: String,
+    poll: u64,
+    option: usize,
+}
+
+fn parse_vote(text: &str) -> Option<Vote> {
+    serde_json::from_str::<Vote>(text).ok().filter(|vote| vote.kind == "vote")
+}
+
+fn vote_refused(poll: u64, error: &str) -> Utf8Bytes {
+    Utf8Bytes::from(json!({ "type": "vote_result", "poll": poll, "ok": false, "error": error }).to_string())
+}
+
+async fn cast_vote(state: &AppState, client: ClientKey, vote: Vote) -> Option<Utf8Bytes> {
+    let now = Instant::now();
+    let (poll, option) = (vote.poll, vote.option);
+    let outcome = state.sim.call(move |sim| sim.vote(client, poll, option, now)).await.ok()?;
+    let reply = match outcome {
+        Ok(()) => json!({ "type": "vote_result", "poll": poll, "ok": true }),
+        Err(error) => json!({ "type": "vote_result", "poll": poll, "ok": false, "error": error }),
+    };
+    Some(Utf8Bytes::from(reply.to_string()))
+}
+
+async fn watch_world(mut socket: WebSocket, state: AppState, permit: OwnedSemaphorePermit, slot: SpectatorSlot, client: ClientKey) {
     let _held = (permit, slot);
     let send_limit = state.settings.ws_send_timeout;
     let mut frames = state.frames.subscribe();
     let mut shutdown = state.shutdown.clone();
-    let terrain = crate::sim::spectator_terrain(&state.shelf.terrain().await);
+    let terrain = crate::sim::spectator_terrain(&state.shelf.terrain().await.body);
     if !send_within(&mut socket, Message::Text(terrain), send_limit).await {
         return;
     }
+    let first = crate::sim::spectator_first_frame(&state.shelf.frame().await.default.body);
+    if !send_within(&mut socket, Message::Text(first), send_limit).await {
+        return;
+    }
+    if state.settings.polls_open()
+        && let Ok(Some(poll)) = state.sim.call(|sim| sim.poll_message(Instant::now())).await
+        && !send_within(&mut socket, Message::Text(Utf8Bytes::from(poll)), send_limit).await
+    {
+        return;
+    }
+    let mut last_vote: Option<Instant> = None;
     let period = state.settings.ws_ping_interval;
     let mut pings = interval_at(Instant::now() + period, period);
     pings.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -375,7 +543,23 @@ async fn watch_world(mut socket: WebSocket, state: AppState, permit: OwnedSemaph
             incoming = socket.recv() => match incoming {
                 Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
                 Some(Ok(Message::Pong(_))) => awaiting_pong = false,
-                Some(Ok(Message::Text(_))) => idle.as_mut().reset(Instant::now() + idle_after),
+                Some(Ok(Message::Text(text))) => {
+                    idle.as_mut().reset(Instant::now() + idle_after);
+                    let now = Instant::now();
+                    if state.settings.polls_open() && let Some(vote) = parse_vote(text.as_str()) {
+                        let reply = if last_vote.is_some_and(|last| now.saturating_duration_since(last) < VOTE_GAP) {
+                            Some(vote_refused(vote.poll, VOTE_TOO_FAST))
+                        } else {
+                            last_vote = Some(now);
+                            cast_vote(&state, client, vote).await
+                        };
+                        if let Some(reply) = reply
+                            && !send_within(&mut socket, Message::Text(reply), send_limit).await
+                        {
+                            break;
+                        }
+                    }
+                }
                 Some(Ok(_)) => {}
             },
             () = &mut idle => {
@@ -405,5 +589,20 @@ async fn watch_world(mut socket: WebSocket, state: AppState, permit: OwnedSemaph
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_vote_messages_count_as_votes() {
+        assert!(parse_vote(r#"{"type":"active"}"#).is_none());
+        assert!(parse_vote("not json").is_none());
+        let vote = parse_vote(r#"{"type":"vote","poll":4,"option":1}"#).unwrap();
+        assert_eq!((vote.poll, vote.option), (4, 1));
+        let refused: Value = serde_json::from_str(vote_refused(4, VOTE_TOO_FAST).as_str()).unwrap();
+        assert_eq!(refused, json!({ "type": "vote_result", "poll": 4, "ok": false, "error": VOTE_TOO_FAST }));
     }
 }

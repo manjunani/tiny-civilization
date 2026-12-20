@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::agent::Item;
 use crate::chronicle;
 use crate::citizen::{Faction, Goal, Harm, MemoryKind, Occupation, chebyshev};
+use crate::culture::FoodSource;
 use crate::decide::SEARCH_LONG;
 use crate::directive::{Directive, DirectiveStatus};
 use crate::environment::Season;
@@ -11,23 +12,64 @@ use crate::rng::Rng;
 use crate::settlement::{adjust_relation, best_food_region, reach, food_per_head, members_of, set_relation};
 use crate::world::World;
 
-const MOTTO_FIRST: [&str; 12] = [
-    "Bread", "Stone", "Fire", "Kin", "Rain", "Roots", "Hands", "Stars", "Rivers", "Words", "Seeds", "Wind",
+struct MottoNoun {
+    word: &'static str,
+    plural: bool,
+}
+
+const fn one(word: &'static str) -> MottoNoun {
+    MottoNoun { word, plural: false }
+}
+
+const fn many(word: &'static str) -> MottoNoun {
+    MottoNoun { word, plural: true }
+}
+
+const MOTTO_FIRST: [MottoNoun; 12] = [
+    one("Bread"),
+    one("Stone"),
+    one("Fire"),
+    one("Kin"),
+    one("Rain"),
+    many("Roots"),
+    many("Hands"),
+    many("Stars"),
+    many("Rivers"),
+    many("Words"),
+    many("Seeds"),
+    one("Wind"),
 ];
-const MOTTO_SECOND: [&str; 12] = [
-    "before pride",
-    "binds us",
-    "endures",
-    "for all",
-    "remembers",
-    "never sleeps",
-    "walks with us",
-    "lights the way",
-    "feeds the bold",
-    "outlasts kings",
-    "keeps the faith",
-    "carries us home",
+
+struct MottoPhrase {
+    singular: &'static str,
+    plural: &'static str,
+}
+
+const fn phrase(singular: &'static str, plural: &'static str) -> MottoPhrase {
+    MottoPhrase { singular, plural }
+}
+
+const MOTTO_SECOND: [MottoPhrase; 12] = [
+    phrase("{} before pride", "{} before pride"),
+    phrase("{} binds us", "{} bind us"),
+    phrase("{} endures", "{} endure"),
+    phrase("{} for all", "{} for all"),
+    phrase("{} remembers", "{} remember"),
+    phrase("{} never sleeps", "{} never sleep"),
+    phrase("{} walks with us", "{} walk with us"),
+    phrase("{} lights the way", "{} light the way"),
+    phrase("{} feeds the bold", "{} feed the bold"),
+    phrase("{} outlasts kings", "{} outlast kings"),
+    phrase("{} keeps the faith", "{} keep the faith"),
+    phrase("{} carries us home", "{} carry us home"),
 ];
+
+pub(crate) fn motto(first: u8, second: u8) -> String {
+    let noun = &MOTTO_FIRST[usize::from(first) % MOTTO_FIRST.len()];
+    let template = &MOTTO_SECOND[usize::from(second) % MOTTO_SECOND.len()];
+    let pattern = if noun.plural { template.plural } else { template.singular };
+    pattern.replacen("{}", noun.word, 1)
+}
 
 const GRIEVANCE_LIMIT: f32 = 60.0;
 const DEEP_FEUD_HEAL_DAYS: u64 = 10;
@@ -38,6 +80,9 @@ pub(crate) struct Culture {
     pub festival_season: Season,
     pub taboo: Item,
     pub motto: (u8, u8),
+    pub food_taboo: Option<FoodSource>,
+    pub taboo_since: u64,
+    pub dialect: Vec<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +91,14 @@ pub struct CultureView {
     pub festival_season: Season,
     pub taboo: Item,
     pub name_style: u32,
+    #[serde(default)]
+    pub food_taboo: Option<FoodSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub food_taboo_since_year: Option<u64>,
+    #[serde(default)]
+    pub dialect: Vec<String>,
+    #[serde(default)]
+    pub lines: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,6 +122,9 @@ impl Culture {
             festival_season: Season::from_index(u64::from(rng.below(4))),
             taboo: random_taboo(rng),
             motto: (rng.below(MOTTO_FIRST.len() as u32) as u8, rng.below(MOTTO_SECOND.len() as u32) as u8),
+            food_taboo: None,
+            taboo_since: 0,
+            dialect: Vec::new(),
         }
     }
 
@@ -90,20 +146,7 @@ impl Culture {
     }
 
     pub(crate) fn motto_text(&self) -> String {
-        format!(
-            "{} {}",
-            MOTTO_FIRST[usize::from(self.motto.0) % MOTTO_FIRST.len()],
-            MOTTO_SECOND[usize::from(self.motto.1) % MOTTO_SECOND.len()]
-        )
-    }
-
-    pub(crate) fn view(&self) -> CultureView {
-        CultureView {
-            motto: self.motto_text(),
-            festival_season: self.festival_season,
-            taboo: self.taboo,
-            name_style: self.name_style,
-        }
+        motto(self.motto.0, self.motto.1)
     }
 
     fn blended_from(&self, other: &Culture, rng: &mut Rng) -> Culture {
@@ -207,7 +250,10 @@ pub(crate) fn on_directive(world: &mut World, scope: Option<u32>, directive: &Di
     let position = world.citizens[first].position();
     let text = match prophets.len() {
         1 => format!("{name} rose as a prophet of the call to {description}"),
-        count => format!("{name} and {} others rose as prophets of the call to {description}", count - 1),
+        count => format!(
+            "{name} and {} rose as prophets of the call to {description}",
+            crate::text::count((count - 1) as u64, "other", "others")
+        ),
     };
     prophets.truncate(12);
     world.log(EventKind::ProphetRose, text, prophets, position);
@@ -276,13 +322,16 @@ fn adopt_policies(world: &mut World) {
             continue;
         }
         if joined.is_some() || origin.is_some() {
-            if let Some(weights) = world.settlement(sid).map(|s| s.weights) {
+            if let Some(weights) = world.settlement(sid).map(|s| s.policy()) {
                 world.citizens[index].adopt_culture(weights);
             }
             if let Some((from, _)) = origin.filter(|(from, _)| *from != sid) {
                 if world.rng.chance(0.2) {
                     spread_culture(world, from, sid);
                 }
+                let citizen = world.citizens[index].id;
+                crate::culture::migrant_arrives(world, from, sid, citizen);
+                crate::faith::carried(world, from, sid, crate::faith::Carrier::Migrant);
             }
         }
         world.citizens[index].joined_settlement = Some(sid);
@@ -437,27 +486,41 @@ fn festivals(world: &mut World) {
             continue;
         }
         let member_ids: Vec<u32> = members.iter().map(|&m| world.citizens[m].id).collect();
+        let feasted = crate::culture::feast(world, id, members.len());
+        let bond = festival_bond(world, id, feasted, members.len());
         for &member in &members {
             let citizen = &mut world.citizens[member];
             citizen.energy = (citizen.energy + 20.0).min(100.0);
             for &other in &member_ids {
-                citizen.adjust_affinity(other, 2);
+                citizen.adjust_affinity(other, bond);
             }
-            citizen.remember(tick, MemoryKind::Festival, "Danced at the festival".to_string());
+            let memory = if feasted > 0 { "Feasted and danced at the festival" } else { "Danced at the festival" };
+            citizen.remember(tick, MemoryKind::Festival, memory.to_string());
         }
         let Some(index) = world.settlement_index(id) else {
             continue;
         };
         world.settlements[index].festival_until = tick + season_len;
-        let text = format!(
-            "{} held its {} festival: \"{}\"",
-            world.settlements[index].name,
-            season.label().to_lowercase(),
-            world.settlements[index].culture.motto_text()
-        );
+        let name = world.settlements[index].name.clone();
+        let label = season.label().to_lowercase();
+        let motto = world.settlements[index].culture.motto_text();
+        let text = if feasted > 0 {
+            format!("{name} held its {label} festival and feasted on {feasted} food: \"{motto}\"")
+        } else {
+            format!("{name} held its {label} festival: \"{motto}\"")
+        };
         let center = world.settlements[index].center;
         world.log(EventKind::Festival, text, Vec::new(), center);
+        crate::rivalry::festival(world, id);
+        crate::saga::festival_reading(world, id);
     }
+}
+
+fn festival_bond(world: &World, settlement: u32, feasted: u32, members: usize) -> i32 {
+    let per_head = (feasted / members.max(1) as u32).min(2) as i32;
+    let circle = crate::wonders::has(world, settlement, crate::wonders::WonderKind::StoneCircle);
+    let faith = world.settlement(settlement).map_or(0, |s| i32::from(s.faith) / 25);
+    (2 + per_head + if circle { 2 } else { 0 } + faith).clamp(1, 7)
 }
 
 fn drift_cultures(world: &mut World) {
@@ -537,6 +600,7 @@ fn raids(world: &mut World) {
             .iter()
             .filter(|s| s.id != raider && chebyshev(s.center, center) <= 35 && s.food > 30)
             .filter(|s| world.settlements[index].relation(s.id) < 10)
+            .filter(|s| !crate::diplomacy::allied(world, raider, s.id))
             .max_by_key(|s| (s.food, std::cmp::Reverse(s.id)))
             .map(|s| s.id);
         let Some(victim) = victim else {
@@ -586,6 +650,7 @@ fn raid(world: &mut World, raider: u32, victim: u32, leader: usize) {
         wounded.extend(wound_one(world, raider));
     }
     adjust_relation(world, raider, victim, -35);
+    crate::diplomacy::grieve(world, raider, victim, if wounded.is_empty() { 20 } else { 30 });
     let leader_id = world.citizens[leader].id;
     world.citizens[leader].grievance += if wounded.is_empty() { 25.0 } else { 45.0 };
     world.citizens[leader].remember(tick, MemoryKind::Raided, "Led a raid on our neighbours".to_string());
@@ -594,6 +659,9 @@ fn raid(world: &mut World, raider: u32, victim: u32, leader: usize) {
     }
     let raider_name = world.settlements[r].name.clone();
     let victim_name = world.settlements[v].name.clone();
+    if let Some(defender) = world.settlements[v].leader {
+        crate::rivalry::offend(world, defender, leader_id, 20, &format!("the raid on {victim_name}"));
+    }
     let text = if wounded.is_empty() {
         format!("{raider_name} raided {victim_name} and took {food} food")
     } else {
@@ -639,6 +707,11 @@ fn thefts(world: &mut World) {
         world.citizens[victim].adjust_affinity(thief_id, -20);
         world.citizens[victim].remember(tick, MemoryKind::Stole, format!("{thief_name} stole my food"));
         world.citizens[thief].remember(tick, MemoryKind::Stole, format!("Took food from {victim_name}"));
+        let victim_id = world.citizens[victim].id;
+        crate::rivalry::offend(world, victim_id, thief_id, 15, "stolen food");
+        if let (Some(a), Some(b)) = (world.citizens[victim].settlement, world.citizens[thief].settlement) {
+            crate::diplomacy::grieve(world, a, b, 4);
+        }
     }
 }
 
@@ -727,4 +800,24 @@ pub(crate) fn exile(world: &mut World, index: usize, settlement: u32, yes: u32, 
     citizen.remember(tick, MemoryKind::Exiled, format!("Exiled from {name}"));
     let text = format!("{} was exiled from {} by vote ({}/{})", citizen.name, name, yes, voters);
     world.log(EventKind::Exiled, text, vec![id], position);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MOTTO_FIRST, MOTTO_SECOND, motto};
+
+    #[test]
+    fn every_motto_agrees_in_number() {
+        assert_eq!(motto(8, 10), "Rivers keep the faith");
+        assert_eq!(motto(0, 10), "Bread keeps the faith");
+        assert_eq!(motto(7, 2), "Stars endure");
+        assert_eq!(motto(3, 0), "Kin before pride");
+        for first in 0..MOTTO_FIRST.len() as u8 {
+            for second in 0..MOTTO_SECOND.len() as u8 {
+                let text = motto(first, second);
+                assert!(!text.contains("{}"), "{text}");
+                assert!(!text.contains("s keeps") && !text.contains("s endures") && !text.contains("s binds"), "{text}");
+            }
+        }
+    }
 }

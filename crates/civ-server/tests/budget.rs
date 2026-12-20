@@ -128,16 +128,14 @@ async fn a_spectator_who_touches_the_page_stays_longer() {
     let server = Server::start(settings());
     let opened = Instant::now();
     let mut socket = spectator(&server).await;
-    let mut nudged: Option<Instant> = None;
-    let (message, at) = notice(&mut socket, |outgoing| {
-        if nudged.is_none() && Instant::now() - opened >= Duration::from_secs(10 * 60) {
-            nudged = Some(Instant::now());
-            outgoing.push(masked_text(br#"{"type":"active"}"#));
-        }
-    })
-    .await;
+    let (opcode, _) = next_message(&mut socket).await;
+    assert_eq!(opcode, TEXT);
+    tokio::time::advance(Duration::from_secs(10 * 60)).await;
+    assert!(Instant::now() - opened >= Duration::from_secs(10 * 60));
+    socket.write_all(&masked_text(br#"{"type":"active"}"#)).await.unwrap();
+    let nudged = Instant::now();
+    let (message, at) = notice(&mut socket, |_| {}).await;
     assert_eq!(message["reason"], json!("idle"));
-    let nudged = nudged.expect("the spectator never nudged");
     let waited = at - nudged;
     assert!(waited >= Duration::from_secs(15 * 60) && waited < Duration::from_secs(15 * 60 + 3), "{waited:?}");
     server.stop();
@@ -166,14 +164,15 @@ async fn a_spent_budget_refuses_joins_and_views_but_agents_keep_playing() {
     let token = joined["token"].as_str().unwrap().to_string();
 
     let (_, _, health) = call(&server, Method::GET, "/health", None, None).await;
-    assert_eq!(health["egress"], json!({ "bytes_today": 0, "budget_bytes": MB, "level": "open" }));
+    assert!(health.get("egress").is_none(), "the budget is not public: {health}");
+    assert_eq!(server.state.egress.usage().level, civ_server::budget::Level::Open);
     server.state.egress.record(MB * 4 / 5 + 1);
-    let (_, _, health) = call(&server, Method::GET, "/health", None, None).await;
-    assert_eq!(health["egress"]["level"], json!("throttled"));
+    assert_eq!(server.state.egress.usage().level, civ_server::budget::Level::Throttled);
     server.state.egress.record(MB);
-    let (_, _, health) = call(&server, Method::GET, "/health", None, None).await;
-    assert_eq!(health["egress"]["level"], json!("exhausted"));
-    assert!(health.get("egress").and_then(|egress| egress.as_object()).is_some_and(|egress| egress.len() == 3));
+    let (status, _, health) = call(&server, Method::GET, "/health", None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(health["ok"], json!(true));
+    assert_eq!(server.state.egress.usage().level, civ_server::budget::Level::Exhausted);
 
     let (status, retry_after, refused) = call(&server, Method::POST, "/api/agents/join", None, Some(json!({ "name": "Moss" }))).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
@@ -190,7 +189,8 @@ async fn a_spent_budget_refuses_joins_and_views_but_agents_keep_playing() {
     let banner = server.router().oneshot(Request::get("/").body(Body::empty()).unwrap()).await.unwrap();
     assert_eq!(banner.status(), StatusCode::OK);
     let text = String::from_utf8(to_bytes(banner.into_body(), 1 << 16).await.unwrap().to_vec()).unwrap();
-    assert!(text.contains("bandwidth today (UTC): 1.8 MB of 1 MB, exhausted"), "{text}");
+    assert!(text.contains("bandwidth: exhausted"), "{text}");
+    assert!(!text.contains("MB"), "{text}");
     let (status, _, _) = call(&server, Method::GET, "/join.txt", None, None).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "join.txt is useless while joins are refused");
 

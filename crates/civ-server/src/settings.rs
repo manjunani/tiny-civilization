@@ -27,6 +27,25 @@ impl Mode {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(Vec<u8>);
+
+impl Secret {
+    pub fn new(bytes: Vec<u8>) -> Secret {
+        Secret(bytes)
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Secret(redacted)")
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Settings {
     pub port: u16,
@@ -41,6 +60,8 @@ pub struct Settings {
     pub public_url: String,
     pub public_url_configured: bool,
     pub idle_timeout: Duration,
+    pub dormant_ttl: Duration,
+    pub act_wait: Duration,
     pub acts_per_second: usize,
     pub observes_per_second: usize,
     pub max_spectators: usize,
@@ -67,7 +88,16 @@ pub struct Settings {
     pub stall_floor: Duration,
     pub egress_budget_mb_per_day: u64,
     pub spectator_idle: Duration,
+    pub polls: bool,
+    pub poll_every: Duration,
+    pub poll_length: Duration,
+    pub passport_key: Secret,
+    pub passport_key_configured: bool,
 }
+
+pub const MIN_PASSPORT_KEY_LEN: usize = 32;
+pub const DEFAULT_POLL_MINUTES: u64 = 10;
+pub const DEFAULT_POLL_SECONDS: u64 = 60;
 
 pub const MIN_OPERATOR_TOKEN_LEN: usize = 32;
 pub const MAX_TRUSTED_PROXY_HOPS: usize = 8;
@@ -77,6 +107,9 @@ pub const DEFAULT_EGRESS_BUDGET_MB_PER_DAY: u64 = 2048;
 pub const MAX_EGRESS_BUDGET_MB_PER_DAY: u64 = 1_048_576;
 pub const DEFAULT_MAX_SPECTATORS: usize = 30;
 pub const DEFAULT_SPECTATOR_IDLE_MINUTES: u64 = 15;
+pub const DEFAULT_AGENT_IDLE_MINUTES: u64 = 45;
+pub const DORMANT_TTL: Duration = Duration::from_secs(24 * 3600);
+pub const DEFAULT_ACT_WAIT: Duration = Duration::from_millis(1500);
 
 impl Default for Settings {
     fn default() -> Settings {
@@ -92,7 +125,9 @@ impl Default for Settings {
             spectator_fps: 2,
             public_url: "http://localhost:8787".to_string(),
             public_url_configured: false,
-            idle_timeout: Duration::from_secs(600),
+            idle_timeout: Duration::from_secs(DEFAULT_AGENT_IDLE_MINUTES * 60),
+            dormant_ttl: DORMANT_TTL,
+            act_wait: DEFAULT_ACT_WAIT,
             acts_per_second: 5,
             observes_per_second: 10,
             max_spectators: DEFAULT_MAX_SPECTATORS,
@@ -119,6 +154,11 @@ impl Default for Settings {
             stall_floor: Duration::from_secs(3),
             egress_budget_mb_per_day: DEFAULT_EGRESS_BUDGET_MB_PER_DAY,
             spectator_idle: Duration::from_secs(DEFAULT_SPECTATOR_IDLE_MINUTES * 60),
+            polls: false,
+            poll_every: Duration::from_secs(DEFAULT_POLL_MINUTES * 60),
+            poll_length: Duration::from_secs(DEFAULT_POLL_SECONDS),
+            passport_key: Secret::new(b"tiny-civilization default passport key for tests".to_vec()),
+            passport_key_configured: false,
         }
     }
 }
@@ -151,6 +191,7 @@ impl Settings {
             ));
         }
         let idle_minutes = parse_or("SPECTATOR_IDLE_MINUTES", &lookup, DEFAULT_SPECTATOR_IDLE_MINUTES)?.clamp(1, 24 * 60);
+        let agent_idle_minutes = parse_or("AGENT_IDLE_MINUTES", &lookup, DEFAULT_AGENT_IDLE_MINUTES)?.clamp(1, 24 * 60);
         let mode = match lookup("MODE").filter(|value| !value.trim().is_empty()) {
             Some(value) => Mode::parse(&value).ok_or_else(|| format!("MODE must be Freedom or Directive, got '{value}'"))?,
             None => defaults.mode,
@@ -183,6 +224,26 @@ impl Settings {
             }
             other => other,
         };
+        let polls = match lookup("POLLS").map(|value| value.trim().to_ascii_lowercase()).filter(|value| !value.is_empty()) {
+            None => false,
+            Some(value) if matches!(value.as_str(), "on" | "true" | "1" | "yes") => true,
+            Some(value) if matches!(value.as_str(), "off" | "false" | "0" | "no") => false,
+            Some(value) => return Err(format!("POLLS must be on or off, got '{value}'")),
+        };
+        let poll_minutes = parse_or("POLL_MINUTES", &lookup, DEFAULT_POLL_MINUTES)?.clamp(2, 240);
+        let poll_seconds = parse_or("POLL_SECONDS", &lookup, DEFAULT_POLL_SECONDS)?.clamp(20, 600);
+        let (passport_key, passport_key_configured) = match lookup("PASSPORT_KEY").map(|value| value.trim().to_string()).filter(|value| !value.is_empty()) {
+            Some(key) if key.len() < MIN_PASSPORT_KEY_LEN => {
+                return Err(format!("PASSPORT_KEY must be at least {MIN_PASSPORT_KEY_LEN} characters, for example the output of `openssl rand -hex 32`"));
+            }
+            Some(key) if key.len() > MAX_TOKEN_LEN => return Err(format!("PASSPORT_KEY must be at most {MAX_TOKEN_LEN} characters")),
+            Some(key) => (Secret::new(key.into_bytes()), true),
+            None => {
+                let mut bytes = vec![0u8; 32];
+                getrandom::fill(&mut bytes).map_err(|error| format!("could not read the OS RNG for a passport key: {error}"))?;
+                (Secret::new(bytes), false)
+            }
+        };
         let configured_url = lookup("PUBLIC_URL")
             .map(|value| value.trim().trim_end_matches('/').to_string())
             .filter(|value| !value.is_empty());
@@ -205,6 +266,12 @@ impl Settings {
             max_spectators,
             egress_budget_mb_per_day,
             spectator_idle: Duration::from_secs(idle_minutes * 60),
+            idle_timeout: Duration::from_secs(agent_idle_minutes * 60),
+            polls,
+            poll_every: Duration::from_secs(poll_minutes * 60),
+            poll_length: Duration::from_secs(poll_seconds),
+            passport_key,
+            passport_key_configured,
             ..defaults
         })
     }
@@ -223,6 +290,10 @@ impl Settings {
 
     pub fn egress_budget_bytes(&self) -> u64 {
         self.egress_budget_mb_per_day.saturating_mul(crate::budget::MEBIBYTE)
+    }
+
+    pub fn polls_open(&self) -> bool {
+        self.polls && self.mode == Mode::Directive
     }
 
     pub fn sweep_period(&self) -> Duration {
@@ -330,6 +401,39 @@ mod tests {
         assert!(from(&[("SEED", "1"), ("EGRESS_BUDGET_MB_PER_DAY", "lots")]).is_err());
         assert_eq!(from(&[("SEED", "1"), ("MAX_SPECTATORS", "0")]).unwrap().max_spectators, 1);
         assert_eq!(from(&[("SEED", "1"), ("SPECTATOR_IDLE_MINUTES", "0")]).unwrap().spectator_idle, Duration::from_secs(60));
+    }
+
+    #[test]
+    fn agents_doze_after_forty_five_quiet_minutes_and_keep_their_token_a_day() {
+        let unset = from(&[("SEED", "1")]).unwrap();
+        assert_eq!(unset.idle_timeout, Duration::from_secs(45 * 60));
+        assert_eq!(unset.dormant_ttl, Duration::from_secs(24 * 3600));
+        assert!(unset.act_wait <= Duration::from_secs(2));
+        assert_eq!(from(&[("SEED", "1"), ("AGENT_IDLE_MINUTES", "30")]).unwrap().idle_timeout, Duration::from_secs(1800));
+        assert_eq!(from(&[("SEED", "1"), ("AGENT_IDLE_MINUTES", "0")]).unwrap().idle_timeout, Duration::from_secs(60));
+        assert!(from(&[("SEED", "1"), ("AGENT_IDLE_MINUTES", "soon")]).is_err());
+    }
+
+    #[test]
+    fn polls_need_directive_mode_and_passport_keys_are_checked() {
+        let unset = from(&[("SEED", "1")]).unwrap();
+        assert!(!unset.polls && !unset.polls_open());
+        assert!(!unset.passport_key_configured);
+        assert_eq!(unset.passport_key.bytes().len(), 32);
+        assert_ne!(from(&[("SEED", "1")]).unwrap().passport_key, unset.passport_key, "a fresh random key each boot");
+        let freedom = from(&[("SEED", "1"), ("POLLS", "on")]).unwrap();
+        assert!(freedom.polls && !freedom.polls_open(), "Freedom mode never runs polls");
+        let directive = from(&[("SEED", "1"), ("POLLS", "on"), ("MODE", "Directive"), ("POLL_MINUTES", "1")]).unwrap();
+        assert!(directive.polls_open());
+        assert_eq!(directive.poll_every, Duration::from_secs(120));
+        assert!(from(&[("SEED", "1"), ("POLLS", "maybe")]).unwrap_err().contains("POLLS"));
+        assert!(from(&[("SEED", "1"), ("PASSPORT_KEY", "short")]).unwrap_err().contains("PASSPORT_KEY"));
+        assert!(from(&[("SEED", "1"), ("PASSPORT_KEY", "0123456789abcdef0123")]).unwrap_err().contains("32"));
+        let key = "0123456789abcdef0123456789abcdef";
+        let keyed = from(&[("SEED", "1"), ("PASSPORT_KEY", key)]).unwrap();
+        assert!(keyed.passport_key_configured);
+        assert_eq!(keyed.passport_key.bytes(), key.as_bytes());
+        assert!(!format!("{keyed:?}").contains(key), "the key never shows in debug output");
     }
 
     #[test]

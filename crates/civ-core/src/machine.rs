@@ -228,7 +228,7 @@ fn grow(world: &mut World, site: u32) {
     if let Some(stage) = new_stage {
         let text = format!("The Machine of {name} became {}", stage_text(stage));
         world.log(EventKind::MachineStage, text.clone(), Vec::new(), center);
-        chronicle::record(world, format!("The Machine of {name}: {stage:?}"), text);
+        chronicle::record(world, format!("The Machine of {name}: {}", crate::text::humanize_debug(&stage).to_lowercase()), text);
     }
     if singular {
         let temper = if aligned { "it still listens to its masters" } else { "it no longer listens to its masters" };

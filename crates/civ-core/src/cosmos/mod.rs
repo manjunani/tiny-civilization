@@ -608,6 +608,7 @@ pub(crate) fn enter_eons(world: &mut World) -> Result<(), String> {
     }
     let view = planet::live_view(world, Detail::Summary);
     let population = view.population.max(1);
+    crate::endings::reach(world, crate::endings::EndingKind::Exodus);
     let sources = world.cosmos.ledger.sources();
     world.cosmos.seed = hash3(world.config.seed, world.state_hash(), COSMOS_SALT);
     world.cosmos.summary = Some(PlanetSummary { population, alleles, known, carriers, sources, view });

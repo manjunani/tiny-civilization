@@ -4,7 +4,7 @@ use crate::chronicle;
 use crate::citizen::MemoryKind;
 use crate::events::EventKind;
 use crate::settlement::{self, BuildingKind, Rule, members_of};
-use crate::social::soft_cap;
+use crate::social::population_ceiling;
 use crate::tech::Tech;
 use crate::terrain::TileKind;
 use crate::world::World;
@@ -103,7 +103,7 @@ fn infection_days(world: &World) -> u64 {
 
 fn severity(world: &World, kind: ShockKind, roll: f32) -> f32 {
     let population = world.living_count() as f32;
-    let density = (population / soft_cap(world) as f32).clamp(0.0, 1.0);
+    let density = (population / population_ceiling(world) as f32).clamp(0.0, 1.0);
     let mut value = (0.35 + 0.65 * density) * (0.6 + roll * 0.9);
     let stored: u32 = world.settlements.iter().map(|s| s.food).sum();
     let stores_per_head = stored as f32 / population.max(1.0);
@@ -209,7 +209,7 @@ fn start_with(world: &mut World, kind: ShockKind, severity: f32, great: bool) {
     let label = if great { "A great plague" } else { kind.label() };
     let text = format!("{label} struck the land (severity {percent}%)");
     world.log(EventKind::Shock, text.clone(), Vec::new(), world.population_centroid());
-    chronicle::record(world, format!("{:?}", kind), text);
+    chronicle::record(world, crate::text::humanize_debug(&kind), text);
 }
 
 fn seed_plague(world: &mut World, severity: f32) {

@@ -1,6 +1,8 @@
+use std::collections::BTreeMap;
+
 use crate::citizen::{ADULT_AGE, ELDER_AGE, FOOD_CAP, Harm, MemoryKind, Occupation, PRACTICE_LIMIT, SKILL_KINDS, Sex, chebyshev};
 use crate::directive;
-use crate::events::EventKind;
+use crate::events::{Drama, EventKind};
 use crate::settlement::house_residents;
 use crate::tech::{self, Tech};
 use crate::world::{SpawnSpec, World};
@@ -94,6 +96,7 @@ fn pair_up(world: &mut World) {
         }
         let position = world.citizens[a].position();
         world.log(EventKind::Pairing, format!("{a_name} and {b_name} became partners"), vec![a_id, b_id], position);
+        crate::rivalry::on_pairing(world, a, b);
         let (pool_a, pool_b) = (tech::pool_of(world, a), tech::pool_of(world, b));
         if pool_a != pool_b {
             let (known_a, known_b) = (world.citizens[a].known, world.citizens[b].known);
@@ -149,6 +152,66 @@ fn household_bonding(world: &mut World) {
 pub(crate) fn soft_cap(world: &World) -> u32 {
     let area = u32::from(world.grid.width) * u32::from(world.grid.height);
     (area / 20).clamp(60, 360)
+}
+
+pub(crate) fn population_ceiling(world: &World) -> u32 {
+    let cap = soft_cap(world);
+    world.config.citizen_budget.map_or(cap, |budget| cap.min(u32::from(budget)))
+}
+
+const HOUSE_SLACK: u32 = 8;
+const FOOD_ROOM_PER_HEAD: f32 = 4.0;
+const BAND_RADIUS: i32 = 12;
+const BAND_ROOM: f32 = 80.0;
+
+#[derive(Clone, Copy, Default)]
+struct Room {
+    capacity: u32,
+    occupied: u32,
+    members: u32,
+    food: u32,
+}
+
+impl Room {
+    fn has_space(self) -> bool {
+        self.capacity > self.occupied
+    }
+
+    fn food_per_head(self) -> f32 {
+        self.food as f32 / self.members.max(1) as f32
+    }
+
+    fn factor(self) -> f32 {
+        let space = (self.capacity + HOUSE_SLACK).saturating_sub(self.occupied) as f32 / (self.capacity + HOUSE_SLACK) as f32;
+        let fed = (self.food_per_head() / FOOD_ROOM_PER_HEAD).clamp(0.0, 1.0);
+        space.clamp(0.0, 1.0) * fed
+    }
+}
+
+fn settlement_rooms(world: &World) -> BTreeMap<u32, Room> {
+    let mut rooms: BTreeMap<u32, Room> = world.settlements.iter().map(|s| (s.id, Room { food: s.food, ..Room::default() })).collect();
+    for building in world.buildings.iter().filter(|b| b.kind == crate::settlement::BuildingKind::House) {
+        if let Some(room) = building.settlement.and_then(|sid| rooms.get_mut(&sid)) {
+            room.capacity += 4;
+        }
+    }
+    for citizen in world.citizens.iter().filter(|c| c.alive) {
+        if let Some(room) = citizen.settlement.and_then(|sid| rooms.get_mut(&sid)) {
+            room.members += 1;
+            room.occupied += 1 + u32::from(citizen.pregnant_until.is_some());
+        }
+    }
+    rooms
+}
+
+fn band_factor(world: &World, index: usize) -> f32 {
+    let here = world.citizens[index].position();
+    let nearby = world
+        .citizens
+        .iter()
+        .filter(|c| c.alive && c.settlement.is_none() && crate::citizen::chebyshev(c.position(), here) <= BAND_RADIUS)
+        .count();
+    (1.0 - nearby as f32 / BAND_ROOM).clamp(0.0, 1.0)
 }
 
 pub(crate) fn population(world: &mut World) {
@@ -220,6 +283,8 @@ fn hazards(world: &mut World) {
 pub(crate) fn die(world: &mut World, index: usize) {
     let tpy = world.config.ticks_per_year;
     let tick = world.tick;
+    let heir = crate::houses::inherit(world, index).map(|heir| heir.id);
+    let drama = death_drama(world, index);
     let writing = world.citizens[index].settlement.is_some_and(|sid| crate::settlement::settlement_knows(world, sid, Tech::Writing));
     let citizen = &mut world.citizens[index];
     citizen.alive = false;
@@ -246,8 +311,8 @@ pub(crate) fn die(world: &mut World, index: usize) {
     world.genealogy.died(id, tick, settlement);
     match harm {
         Harm::Starvation => world.counters.starvation_deaths += 1,
-        Harm::Plague | Harm::Sickness => world.counters.sickness_deaths += 1,
-        Harm::Raid => {
+        Harm::Plague | Harm::Sickness | Harm::Fever => world.counters.sickness_deaths += 1,
+        Harm::Raid | Harm::War => {
             world.counters.conflict_deaths += 1;
             world.counters.last_conflict_death = Some(tick);
         }
@@ -282,7 +347,37 @@ pub(crate) fn die(world: &mut World, index: usize) {
             }
         }
     }
-    world.log(EventKind::Death, format!("{name} died {cause} at {age}"), vec![id], position);
+    world.log_drama(EventKind::Death, format!("{name} died {cause} at {age}"), vec![id], position, drama);
+    crate::memorial::on_death(world, index);
+    crate::rivalry::inherit_feuds(world, id, heir);
+    crate::saga::on_death(world, index);
+}
+
+fn death_drama(world: &World, index: usize) -> Drama {
+    let tpy = world.config.ticks_per_year;
+    let c = &world.citizens[index];
+    let leader = world.settlements.iter().any(|s| s.leader == Some(c.id));
+    let age = c.age_years(tpy);
+    let (mut score, tag) = if leader {
+        (65, "leader-death")
+    } else if age < ADULT_AGE {
+        (60, "child-death")
+    } else if matches!(c.harm, Harm::Raid | Harm::Meteor | Harm::Flood | Harm::Fire | Harm::Quake | Harm::War) {
+        (55, "violent-death")
+    } else if c.harm == Harm::Starvation {
+        (45, "hunger-death")
+    } else if c.harm == Harm::OldAge {
+        (25, "old-age")
+    } else {
+        (35, "death")
+    };
+    if !crate::rivalry::rivals_of(world, c.id).is_empty() {
+        score += 10;
+    }
+    if c.house.is_some() && world.lore.houses.iter().any(|h| h.head == Some(c.id)) {
+        score += 10;
+    }
+    Drama::new(score, tag)
 }
 
 fn deliver_births(world: &mut World) {
@@ -322,7 +417,11 @@ fn deliver_births(world: &mut World) {
                 world.citizens[child_index].adjust_affinity(*parent, 40);
             }
         }
-        let text = format!("{child_name} was born to {mother_name} and {father_name}");
+        let stranger = crate::houses::agent_child(world, child_index, &parents);
+        let text = match stranger {
+            Some(_) => format!("{child_name} was born to {mother_name} and {father_name}, a child of a stranger from beyond"),
+            None => format!("{child_name} was born to {mother_name} and {father_name}"),
+        };
         let mut ids = vec![child];
         ids.extend(parents);
         world.log(EventKind::Birth, text, ids, position);
@@ -333,11 +432,13 @@ fn conceive(world: &mut World) {
     let tpy = world.config.ticks_per_year;
     let tick = world.tick;
     let population = world.citizens.iter().filter(|c| c.alive).count() as u32;
-    let cap = soft_cap(world);
+    let cap = population_ceiling(world);
     if population >= cap {
         return;
     }
-    let room_factor = 1.0 - population as f32 / cap as f32;
+    let crowding = 1.0 - population as f32 / cap as f32;
+    let local_room = world.is_earth();
+    let mut rooms = settlement_rooms(world);
     let mut residents = house_residents(world);
     for index in 0..world.citizens.len() {
         let c = &world.citizens[index];
@@ -352,21 +453,8 @@ fn conceive(world: &mut World) {
             continue;
         };
         let crowded = residents.get(&home).copied().unwrap_or(0) >= 4;
-        let settlement_room = c.settlement.is_some_and(|sid| {
-            let capacity = world
-                .buildings
-                .iter()
-                .filter(|b| b.kind == crate::settlement::BuildingKind::House && b.settlement == Some(sid))
-                .count() as u32
-                * 4;
-            let occupied: u32 = world
-                .citizens
-                .iter()
-                .filter(|m| m.alive && m.settlement == Some(sid))
-                .map(|m| 1 + u32::from(m.pregnant_until.is_some()))
-                .sum();
-            capacity > occupied
-        });
+        let room = c.settlement.and_then(|sid| rooms.get(&sid).copied());
+        let settlement_room = room.is_some_and(Room::has_space);
         if crowded && !settlement_room {
             continue;
         }
@@ -377,25 +465,28 @@ fn conceive(world: &mut World) {
         if !partner.alive || partner.hunger >= 75.0 {
             continue;
         }
-        let stored_per_head = c
-            .settlement
-            .and_then(|sid| world.settlement(sid).map(|s| (s.food, sid)))
-            .map_or(0.0, |(food, sid)| {
-                let members = world.citizens.iter().filter(|m| m.alive && m.settlement == Some(sid)).count().max(1);
-                food as f32 / members as f32
-            });
+        let stored_per_head = room.map_or(0.0, Room::food_per_head);
         let household = f32::from(c.inventory.food) + f32::from(partner.inventory.food) + stored_per_head;
         if household < 6.0 {
             continue;
         }
         let grow = directive::citizen_bias(world, index).grow;
+        let room_factor = match (local_room, room) {
+            (false, _) => crowding,
+            (true, Some(room)) => room.factor() * crowding,
+            (true, None) => band_factor(world, index) * crowding,
+        };
         let chance = 0.06 * room_factor * (if grow { 2.0 } else { 1.0 }) * c.body.fertility();
         let partner_id = partner.id;
+        let settlement = c.settlement;
         if world.rng.chance(chance) {
             let citizen = &mut world.citizens[index];
             citizen.pregnant_until = Some(tick + u64::from(tpy) * 3 / 4);
             citizen.pregnancy_father = Some(partner_id);
             *residents.entry(home).or_insert(0) += 1;
+            if let Some(room) = settlement.and_then(|sid| rooms.get_mut(&sid)) {
+                room.occupied += 1;
+            }
         }
     }
 }
@@ -410,10 +501,14 @@ fn compact(world: &mut World) {
         }
         keep
     });
+    let settlements: Vec<u32> = world.settlements.iter().map(|s| s.id).collect();
+    world.realm.commerce.named_roads.retain(|(a, b)| settlements.contains(a) && settlements.contains(b));
     if removed.is_empty() {
         return;
     }
     for citizen in world.citizens.iter_mut() {
         citizen.relationships.retain(|id, _| removed.binary_search(id).is_err());
     }
+    world.story.notable.retain(|id, _| removed.binary_search(id).is_err());
+    world.story.first_seen.retain(|id, _| removed.binary_search(id).is_err());
 }

@@ -2,7 +2,7 @@ use std::cell::RefCell;
 
 use civ_core::origin::{FieldKind, OriginConfig, OriginWorld};
 use civ_core::cosmos::UniverseParent;
-use civ_core::{AlleleQuery, Command, Config, GeneOverlayQuery, GenealogyQuery, TraceQuery, TraceStatsQuery, World};
+use civ_core::{AlleleQuery, CAPSULE_BYTES, Capsule, Command, Config, GeneOverlayQuery, GenealogyQuery, TraceQuery, TraceStatsQuery, World};
 
 const SLOTS: usize = 3;
 
@@ -162,6 +162,49 @@ pub extern "C" fn tc_chronicle() -> *const u8 {
     with_module(|module| match module.world.as_ref().map(World::chronicle) {
         Some(entries) => emit(module, json_or_null(serde_json::to_vec(&entries))),
         None => emit(module, b"[]".to_vec()),
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn tc_story() -> *const u8 {
+    with_module(|module| match module.world.as_ref().map(World::story) {
+        Some(story) => emit(module, json_or_null(serde_json::to_vec(&story))),
+        None => emit(module, b"null".to_vec()),
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn tc_capsule() -> *const u8 {
+    with_module(|module| match module.world.as_ref().and_then(World::capsule) {
+        Some(capsule) => emit(module, json_or_null(serde_json::to_vec(&capsule))),
+        None => {
+            module.error = "no capsule yet: the world has not reached an ending".to_string();
+            emit(module, b"null".to_vec())
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn tc_capsule_import(ptr: *const u8, len: u32) -> i32 {
+    let input = read_input(ptr, len);
+    let parsed: Result<Capsule, String> = if input.len() > CAPSULE_BYTES {
+        Err(format!("capsule file is {} bytes; at most {CAPSULE_BYTES}", input.len()))
+    } else {
+        serde_json::from_slice(input).map_err(|error| format!("not a capsule file: {error}"))
+    };
+    with_module(|module| {
+        let outcome = match (parsed, module.world.as_mut()) {
+            (Ok(capsule), Some(world)) => world.apply(Command::OpenCapsule { capsule }),
+            (Err(error), _) => Err(error),
+            (_, None) => Err("world is not initialised; call tc_init first".to_string()),
+        };
+        match outcome {
+            Ok(()) => 0,
+            Err(error) => {
+                module.error = error;
+                -1
+            }
+        }
     })
 }
 

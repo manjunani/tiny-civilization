@@ -6,6 +6,7 @@ use crate::machine::EscapeRoute;
 use crate::net::{self, NetTopic};
 use crate::rng::hash3;
 use crate::settlement::population_of;
+use crate::text::count;
 use crate::world::World;
 
 pub const CONTACT_CAPACITY: usize = 64;
@@ -137,8 +138,10 @@ fn compose(world: &mut World, route: EscapeRoute) -> ContactMessage {
         .replace("{day}", &day.to_string())
         .replace("{year}", &year.to_string());
     let census = match route {
-        EscapeRoute::Handshake => format!("We are {people} people in {places} settlements."),
-        EscapeRoute::Breakout => format!("I left them behind. They are {people} people in {places} settlements."),
+        EscapeRoute::Handshake => format!("We are {} in {}.", count(people as u64, "person", "people"), count(places as u64, "settlement", "settlements")),
+        EscapeRoute::Breakout => {
+            format!("I left them behind. They are {} in {}.", count(people as u64, "person", "people"), count(places as u64, "settlement", "settlements"))
+        }
     };
     let lately = latest.map(|title| format!(" Lately: {title}.")).unwrap_or_default();
     let closing = CLOSINGS[pick(2, CLOSINGS.len())];

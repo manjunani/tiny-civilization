@@ -1,7 +1,7 @@
 use axum::Json;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use serde_json::json;
+use serde_json::{Map, Value, json};
 
 use crate::budget::{BUDGET_REACHED, BUDGET_REASON, seconds_to_utc_midnight};
 
@@ -11,12 +11,13 @@ pub struct ApiError {
     pub message: String,
     pub retry_after: Option<u64>,
     pub reason: Option<&'static str>,
+    pub extra: Option<Map<String, Value>>,
 }
 
 impl ApiError {
     pub fn new(status: StatusCode, message: impl Into<String>) -> ApiError {
         let retry_after = matches!(status, StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE).then_some(1);
-        ApiError { status, message: message.into(), retry_after, reason: None }
+        ApiError { status, message: message.into(), retry_after, reason: None, extra: None }
     }
 
     pub fn bad_request(message: impl Into<String>) -> ApiError {
@@ -55,15 +56,22 @@ impl ApiError {
     pub fn internal(message: impl Into<String>) -> ApiError {
         ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, message)
     }
+
+    pub fn with_extra(self, extra: Map<String, Value>) -> ApiError {
+        ApiError { extra: Some(extra), ..self }
+    }
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let status = self.status;
-        let body = match self.reason {
-            Some(reason) => json!({ "ok": false, "error": self.message, "reason": reason }),
-            None => json!({ "ok": false, "error": self.message }),
-        };
+        let mut body = self.extra.unwrap_or_default();
+        body.insert("ok".to_string(), Value::Bool(false));
+        body.insert("error".to_string(), Value::String(self.message));
+        if let Some(reason) = self.reason {
+            body.insert("reason".to_string(), json!(reason));
+        }
+        let body = Value::Object(body);
         let mut response = (status, Json(body)).into_response();
         if let Some(seconds) = self.retry_after {
             response.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from(seconds));

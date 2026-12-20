@@ -280,7 +280,12 @@ fn act(cosmos: &mut Cosmos, tracer: &mut Tracer, id: u32) {
         if cosmos.system.first_colony.is_some_and(|(first, _)| first == id) && !cosmos.system.secured {
             cosmos.system.first_colony = None;
         }
-        let text = format!("{} on {} was lost; its last {} people did not survive", colony.name, body_name(body), colony.population);
+        let text = format!(
+            "{} on {} was lost; its last {} did not survive",
+            colony.name,
+            body_name(body),
+            crate::text::count(u64::from(colony.population), "person", "people")
+        );
         cosmos.event(EventKind::ColonyLost, text, Some(id), None, Some(body), None);
         return;
     }
@@ -427,7 +432,7 @@ fn raid(cosmos: &mut Cosmos, index: usize) {
     cosmos.system.collectors -= lost;
     cosmos.colonies[index].last_raid = cosmos.turn;
     let hero = cosmos.hero(Some(colony.id), &colony.alleles, Locus::Fire, format!("raided the swarm for {} and its shares", colony.name));
-    let text = format!("{} raided the Sun swarm and wrecked {lost} collectors", colony.name);
+    let text = format!("{} raided the Sun swarm and wrecked {}", colony.name, crate::text::count(u64::from(lost), "collector", "collectors"));
     cosmos.event(EventKind::HeroMoment, text, Some(colony.id), hero, Some(SWARM_BODY), None);
     for other in cosmos.colonies.iter_mut().filter(|c| c.parent.is_some()) {
         other.loyalty = other.loyalty.saturating_sub(10);
