@@ -1,4 +1,6 @@
-import type { ChronicleEntry, CitizenDetail, Frame } from "./types";
+import { SPECTATOR_COLD_KEYS } from "./compact";
+import { isFrameMessageType } from "./frameDelta";
+import { COLD_LIST_KEYS, type ChronicleEntry, type CitizenDetail, type Frame } from "./types";
 
 export const LIVE_LIMITS = {
   mapSide: 4096,
@@ -69,6 +71,21 @@ function isTileChange(value: unknown): boolean {
   return isRecord(value) && isFiniteNumber(value.x) && isFiniteNumber(value.y) && isFiniteNumber(value.kind);
 }
 
+function isColdPayload(value: unknown): boolean {
+  if (value === undefined || value === null || Array.isArray(value)) return isListOf(value, LIVE_LIMITS.listItems, isRecord);
+  if (!isRecord(value)) return false;
+  return isListOf(value.items ?? value.list ?? value.values ?? value.data, LIVE_LIMITS.listItems, isRecord);
+}
+
+function hasSaneColdLists(value: Shape): boolean {
+  const holders = [value, isRecord(value.cold) ? value.cold : null, isRecord(value.lists) ? value.lists : null];
+  for (const holder of holders) {
+    if (holder === null) continue;
+    for (const key of COLD_LIST_KEYS) if (!isColdPayload(holder[key])) return false;
+  }
+  return true;
+}
+
 export function isLiveFrame(value: unknown): value is Frame {
   if (!isRecord(value)) return false;
   if (!isFiniteNumber(value.tick) || value.tick < 0) return false;
@@ -84,7 +101,76 @@ export function isLiveFrame(value: unknown): value is Frame {
     isListOf(value.directives, LIVE_LIMITS.listItems, isRecord) &&
     isListOf(value.net_questions, LIVE_LIMITS.listItems, isRecord) &&
     isListOf(value.contact, LIVE_LIMITS.listItems, isRecord) &&
-    isListOf(value.weather_cells, LIVE_LIMITS.mapTiles, isShortText)
+    isListOf(value.weather_cells, LIVE_LIMITS.mapTiles, isShortText) &&
+    hasSaneColdLists(value)
+  );
+}
+
+const COMPACT_ROW_CELLS = 64;
+const OBJECT_PAYLOADS: ReadonlySet<string> = new Set(["legend", "kardashev", "climate", "cradle", "capsule", "scenario_brief"]);
+
+function isNumberRow(value: unknown): boolean {
+  if (!Array.isArray(value) || value.length > COMPACT_ROW_CELLS) return false;
+  for (const cell of value) if (!isFiniteNumber(cell)) return false;
+  return true;
+}
+
+function isNameRow(value: unknown): boolean {
+  return Array.isArray(value) && value.length <= COMPACT_ROW_CELLS && isFiniteNumber(value[0]) && isOptionalText(value[1]);
+}
+
+function isColdItem(key: string): (entry: unknown) => boolean {
+  if (key === "names") return isNameRow;
+  if (key === "buildings") return isBuilding;
+  if (key === "settlements") return isSettlement;
+  if (key === "weather_cells") return isShortText;
+  if (key === "roads") return isNumberRow;
+  return isRecord;
+}
+
+function coldCap(key: string): number {
+  if (key === "names") return LIVE_LIMITS.citizens;
+  if (key === "buildings") return LIVE_LIMITS.buildings;
+  if (key === "settlements") return LIVE_LIMITS.settlements;
+  if (key === "weather_cells") return LIVE_LIMITS.mapTiles;
+  return LIVE_LIMITS.listItems;
+}
+
+function isCompactCold(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (!isRecord(value)) return false;
+  for (const key of SPECTATOR_COLD_KEYS) {
+    if (!Object.hasOwn(value, key)) continue;
+    const payload = value[key];
+    if (!isRecord(payload)) return false;
+    if (!isOptionalNumber(payload.version)) return false;
+    const items = payload.items;
+    if (OBJECT_PAYLOADS.has(key)) {
+      if (items !== null && items !== undefined && !isRecord(items)) return false;
+      continue;
+    }
+    if (!isListOf(items, coldCap(key), isColdItem(key))) return false;
+  }
+  return true;
+}
+
+function isVersionMap(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (!isRecord(value)) return false;
+  for (const key of SPECTATOR_COLD_KEYS) if (Object.hasOwn(value, key) && !isFiniteNumber(value[key])) return false;
+  return true;
+}
+
+export function isLiveCompactFrame(value: unknown): value is Shape {
+  if (!isRecord(value)) return false;
+  const { citizens, settlement_stats: stats, cold, cold_versions: versions, ...hot } = value;
+  return (
+    isLiveFrame(hot) &&
+    isListOf(citizens, LIVE_LIMITS.citizens, isNumberRow) &&
+    isListOf(stats, LIVE_LIMITS.settlements, isNumberRow) &&
+    isListOf(hot.caravans, LIVE_LIMITS.listItems, isRecord) &&
+    isCompactCold(cold) &&
+    isVersionMap(versions)
   );
 }
 
@@ -116,4 +202,14 @@ export function isChronicleEntry(value: unknown): value is ChronicleEntry {
 
 export function liveChronicle(entries: readonly unknown[]): ChronicleEntry[] {
   return entries.slice(-LIVE_LIMITS.chronicleEntries).filter(isChronicleEntry);
+}
+
+export type SpectatorMessageKind = "terrain" | "frame" | "unknown" | "malformed";
+
+export function spectatorMessageKind(value: unknown): SpectatorMessageKind {
+  if (!isRecord(value) || typeof value.type !== "string") return "malformed";
+  if (value.type === "terrain") return isLiveTerrain(value.terrain) ? "terrain" : "malformed";
+  if (!isFrameMessageType(value.type)) return "unknown";
+  const readable = value.compact === true ? isLiveCompactFrame(value.frame) : isLiveFrame(value.frame);
+  return readable ? "frame" : "malformed";
 }

@@ -5,6 +5,8 @@ import "../story.css";
 import { HistorianPanel } from "../historian/HistorianPanel";
 import { alleleQueryFrom, statsQueryFrom } from "../queries";
 import { askStory } from "../storyController";
+import { ChronicleView } from "./ChronicleView";
+import { StoryArcs } from "../../saga/ui/StoryArcs";
 import { useStoryStore } from "../storyStore";
 import { DecisionTable } from "./DecisionTable";
 import { StoryCharts } from "./StoryCharts";
@@ -69,9 +71,17 @@ function useStoryPolling(local: boolean): void {
 
 function StoryBody() {
   const mode = useCivStore((state) => state.mode);
+  const originActive = useCivStore((state) => state.origin.active);
   const error = useStoryStore((state) => state.error);
-  const local = mode === "local";
+  const local = mode === "local" && !originActive;
   useStoryPolling(local);
+  if (originActive) {
+    return (
+      <div className="story-workspace__inner">
+        <p className="panel-state">Origin is a world of cells, so it has no people to tell a story about yet. Its tree of life is in the Origin panels; Story opens for a civilization.</p>
+      </div>
+    );
+  }
   return (
     <div className="story-workspace__inner">
       {error && local && (
@@ -79,6 +89,8 @@ function StoryBody() {
           {error}
         </p>
       )}
+      <StoryArcs />
+      <ChronicleView />
       <Timeline />
       {local ? (
         <div className="story-workspace__grid">
@@ -101,14 +113,8 @@ export function StoryWorkspace() {
   const backRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    if (!open) return;
-    backRef.current?.focus();
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !document.querySelector("dialog[open]")) setOpen(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, setOpen]);
+    if (open) backRef.current?.focus();
+  }, [open]);
 
   if (!open) return null;
   return (

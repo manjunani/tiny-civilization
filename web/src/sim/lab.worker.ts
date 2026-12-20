@@ -1,7 +1,11 @@
 import type { EonsTournamentRequest } from "../cosmos/contract";
 import { runEonsHeadless, wasmHasRunEons } from "../cosmos/headless";
 import { loadCivModule, type CivModule } from "./civModule";
+import { createMetricsCollector, type WorldMetrics } from "../lab/weirdness";
+import { normalizeFrame } from "./normalize";
 import type { Config, HeadlessResult, LabMainToWorker, LabWorkerToMain } from "./types";
+
+const TICKS_PER_YEAR = 720;
 
 interface LabScope {
   postMessage(message: LabWorkerToMain): void;
@@ -68,7 +72,53 @@ async function runTournament(message: Extract<LabMainToWorker, { type: "tourname
   }
 }
 
+function initWithFallback(module: CivModule, config: Config): void {
+  try {
+    module.init(config);
+  } catch (error) {
+    if (config.map !== "Earth") throw error;
+    module.init({ ...config, map: "Island", start: null, width: 96, height: 64 });
+  }
+}
+
+function measureWorld(module: CivModule, config: Config, years: number): WorldMetrics {
+  initWithFallback(module, config);
+  const collector = createMetricsCollector(config.seed);
+  const first = module.frame();
+  collector.observe(normalizeFrame(first, config.mode), 0, first);
+  for (let year = 1; year <= years; year += 1) {
+    module.step(TICKS_PER_YEAR);
+    const raw = module.frame();
+    const frame = normalizeFrame(raw, config.mode);
+    collector.observe(frame, year, raw);
+    if (frame.stats.population === 0) break;
+  }
+  return collector.result();
+}
+
+async function runWeird(message: Extract<LabMainToWorker, { type: "weird" }>): Promise<void> {
+  const { runId, config, seeds, years } = message;
+  try {
+    const module = await ready();
+    for (let index = 0; index < seeds.length; index += 1) {
+      const seed = seeds[index] as number;
+      const world = measureWorld(module, { ...config, seed }, years);
+      scope.postMessage({ type: "weirdResult", runId, index, total: seeds.length, world });
+      await yieldToEvents();
+    }
+    scope.postMessage({ type: "weirdDone", runId });
+  } catch (error) {
+    scope.postMessage({ type: "weirdError", runId, message: error instanceof Error ? error.message : String(error) });
+  }
+}
+
+function dispatch(message: LabMainToWorker): Promise<void> {
+  if (message.type === "eonsTournament") return runEonsTournament(message);
+  if (message.type === "weird") return runWeird(message);
+  return runTournament(message);
+}
+
 scope.onmessage = (event) => {
   const message = event.data;
-  queue = queue.then(() => (message.type === "eonsTournament" ? runEonsTournament(message) : runTournament(message)));
+  queue = queue.then(() => dispatch(message));
 };

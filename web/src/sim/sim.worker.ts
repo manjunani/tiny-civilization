@@ -11,6 +11,7 @@ import { mergeFrames } from "./merge";
 import { loadCivModule, type CivModule } from "./civModule";
 import { normalizeFrame, normalizeTerrain } from "./normalize";
 import type {
+  Capsule,
   Command,
   CommandLogEntry,
   Config,
@@ -76,8 +77,20 @@ function originSourceFor(civ: CivModule): OriginSource {
   return createPreviewOriginSource((seed) => previewTerrain(civ, seed));
 }
 
+const PROGRESS_POST_MS = 100;
+
+function progressPoster(): (loaded: number, total: number) => void {
+  let lastAt = 0;
+  return (loaded, total) => {
+    const now = Date.now();
+    if (loaded < total && now - lastAt < PROGRESS_POST_MS) return;
+    lastAt = now;
+    scope.postMessage({ type: "wasmProgress", loaded, total });
+  };
+}
+
 function loadWithSealCheck(): Promise<CivModule> {
-  return loadCivModule(scope.location.href, (imports) => scope.postMessage({ type: "sealCheck", imports }));
+  return loadCivModule(scope.location.href, (imports) => scope.postMessage({ type: "sealCheck", imports }), progressPoster());
 }
 
 class TickLoop {
@@ -177,6 +190,15 @@ class TickLoop {
         return;
       case "story":
         await this.storyMessage(message);
+        return;
+      case "arcs":
+        this.postArcs(message.requestId);
+        return;
+      case "capsule":
+        this.postCapsule(message.requestId);
+        return;
+      case "openCapsule":
+        this.openCapsule(message.text, message.capsule);
         return;
       case "cosmos":
       case "cosmosStatic":
@@ -372,6 +394,54 @@ class TickLoop {
   private async postChronicle(): Promise<void> {
     const civ = await this.ready();
     scope.postMessage({ type: "chronicle", entries: civ.chronicle() });
+  }
+
+  private postArcs(requestId: number): void {
+    const civ = this.civ;
+    if (!civ || this.origin || !this.config) {
+      scope.postMessage({ type: "arcs", requestId, story: null, error: "Start a local civilization first." });
+      return;
+    }
+    try {
+      scope.postMessage({ type: "arcs", requestId, story: civ.story(), error: null });
+    } catch (error) {
+      scope.postMessage({ type: "arcs", requestId, story: null, error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  private postCapsule(requestId: number): void {
+    const civ = this.civ;
+    if (!civ || this.origin || !this.config) {
+      scope.postMessage({ type: "capsule", requestId, text: null, error: "Start a local civilization first." });
+      return;
+    }
+    try {
+      const { text, error } = civ.capsule();
+      scope.postMessage({ type: "capsule", requestId, text, error });
+    } catch (error) {
+      scope.postMessage({ type: "capsule", requestId, text: null, error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+
+  private openCapsule(text: string, capsule: Capsule | null): void {
+    const civ = this.civ;
+    if (!civ || this.origin || !this.config) {
+      scope.postMessage({ type: "capsuleOpened", ok: false, message: "Start a local civilization before opening a capsule." });
+      return;
+    }
+    try {
+      const failure = civ.capsuleImport(text);
+      if (failure !== null) {
+        scope.postMessage({ type: "capsuleOpened", ok: false, message: `The capsule could not be buried: ${failure}` });
+        return;
+      }
+      if (capsule !== null) this.commandLog.push({ tick: this.currentTick, command: { type: "OpenCapsule", capsule } });
+      scope.postMessage({ type: "capsuleOpened", ok: true, message: "A time capsule from another world now lies buried somewhere in this one. Someone may dig it up." });
+      this.queueFrame(this.readFrame(civ));
+      if (!this.playing) this.flush(true);
+    } catch (error) {
+      scope.postMessage({ type: "capsuleOpened", ok: false, message: error instanceof Error ? error.message : String(error) });
+    }
   }
 
   private forkError(error: unknown): void {

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { sim } from "../../sim/controller";
 import type { CitizenDetail } from "../../sim/types";
 import { useCivStore } from "../../store";
+import { FamilyTree } from "../../memorial/FamilyTree";
 import type { CarrierQuery, DnaEntry, GenealogyPerson, GenealogyView, LocusGroup, LocusView } from "../contract";
 import { carriesRare, dnaEntriesFromPairs, isRareHomozygote } from "../dna";
 import { normalizeDnaEntries } from "../normalize";
@@ -211,6 +212,8 @@ export function FamilyTab({ detail }: { detail: CitizenDetail }) {
           </select>
         )}
       </div>
+      <h3 className="drawer__section">Family tree</h3>
+      <FamilyTree citizen={detail.id} />
       <h3 className="drawer__section">Pedigree</h3>
       <StoryPreviewBadge />
       {!family ? (

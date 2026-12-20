@@ -14,8 +14,16 @@ import { useStoryStore } from "../story/storyStore";
 import { chronicleFileName, chronicleToMarkdown } from "./chronicle";
 import { LiveConnection, normalizeBaseUrl } from "./live";
 import { LIVE_SERVER, liveUrlRefusal } from "./liveServer";
+import { normalizeAgentRoll } from "./agentHistory";
+import { mergeFrames } from "./merge";
 import { normalizeFrame } from "./normalize";
-import { buildReplayFragment, simVersionText, type ReplayLink } from "./replay";
+import { PlaybackBuffer, type PlaybackSpeed } from "./playback";
+import { buildRecap, serverRecapLines } from "../story/recap";
+import { resetLiveMoments } from "../saga/liveReset";
+import { bindPollSender, usePollStore } from "../saga/pollStore";
+import { capsuleCommandSafe, capsuleFileName, type CapsuleRead } from "../saga/capsule";
+import { EARTH_SCENARIOS } from "./scenarios";
+import { buildReplayFragment, simVersionWarning, type ReplayLink } from "./replay";
 import {
   CRADLES,
   MAP_KINDS,
@@ -34,6 +42,7 @@ import {
   type Speed,
   type WorkerToMain,
   type Weather,
+  type Frame,
 } from "./types";
 
 const LOCAL_INSPECT_INTERVAL_MS = 300;
@@ -57,12 +66,14 @@ function clampInteger(value: number, min: number, max: number): number {
 }
 
 export function sanitizeSettings(settings: WorldSettings): WorldSettings {
+  const scenario = settings.mode === "Directive" ? settings.scenario : null;
+  const earthOnly = scenario !== null && EARTH_SCENARIOS.has(scenario);
   return {
     mode: settings.mode,
-    scenario: settings.mode === "Directive" ? settings.scenario : null,
+    scenario,
     citizens: clampInteger(settings.citizens, MIN_CITIZENS, MAX_CITIZENS),
     firewall: clampInteger(settings.firewall, 0, MAX_FIREWALL),
-    map: MAP_KINDS.includes(settings.map as MapKind) ? settings.map : "Island",
+    map: earthOnly ? "Earth" : MAP_KINDS.includes(settings.map as MapKind) ? settings.map : "Island",
     start:
       settings.map === "Earth" && !(settings.mode === "Directive" && settings.scenario) && CRADLES.includes(settings.start as Cradle)
         ? settings.start
@@ -92,7 +103,7 @@ export function currentWorldMode(): GameMode {
   return state.frame?.stats.mode ?? state.worldSettings.mode;
 }
 
-const FREEDOM_COMMANDS: ReadonlySet<Command["type"]> = new Set(["SetFirewall"]);
+const FREEDOM_COMMANDS: ReadonlySet<Command["type"]> = new Set(["SetFirewall", "OpenCapsule"]);
 
 export function randomSeed(): number {
   return Math.floor(Math.random() * MAX_SEED);
@@ -115,18 +126,30 @@ let lastOriginInspectAt = 0;
 let originInspectInFlight = false;
 let awaitingOriginReady = false;
 let shareWaiters: ((fragment: string) => void)[] = [];
-let pendingReplayVersion: string | null = null;
+export interface SavedVersion {
+  version: string | null;
+  what: string;
+}
 
-function checkReplayVersion(frameVersion: unknown): void {
-  if (pendingReplayVersion === null) return;
-  const expected = pendingReplayVersion;
-  pendingReplayVersion = null;
-  const current = simVersionText(frameVersion);
-  if (current !== null && current !== expected) {
-    store().pushNotice(`This link was made with simulation version ${expected}; this build runs version ${current}, so the replay may differ.`);
-  }
+let pendingVersionCheck: SavedVersion | null = null;
+
+function checkSavedVersion(frameVersion: unknown): void {
+  if (pendingVersionCheck === null) return;
+  const { version, what } = pendingVersionCheck;
+  pendingVersionCheck = null;
+  const warning = simVersionWarning(version, frameVersion, what);
+  if (warning !== null) store().pushNotice(warning);
 }
 let chronicleWaiters: ((entries: ChronicleEntry[]) => void)[] = [];
+let requestCounter = 0;
+const arcWaiters = new Map<number, { resolve(story: unknown): void; reject(error: Error): void }>();
+const capsuleWaiters = new Map<number, { resolve(text: string): void; reject(error: Error): void }>();
+const PLAYBACK_PUMP_MS = 100;
+const AGENT_ROLL_REFRESH_MS = 30_000;
+const playback = new PlaybackBuffer<Frame>(mergeFrames);
+let playbackTimer: ReturnType<typeof setInterval> | null = null;
+let rollTimer: ReturnType<typeof setInterval> | null = null;
+let recapAsked = false;
 
 const store = () => useCivStore.getState();
 
@@ -234,7 +257,7 @@ function handleWorkerMessage(message: WorkerToMain): void {
       }
       return;
     case "frame":
-      checkReplayVersion(message.frame.sim_version);
+      checkSavedVersion(message.frame.sim_version);
       state.applyFrame(message.frame);
       observeStoryFrame(message.frame);
       cosmosController.observeFrame(message.frame, message.frame.tick / TICKS_PER_YEAR);
@@ -254,12 +277,34 @@ function handleWorkerMessage(message: WorkerToMain): void {
     case "sealCheck":
       state.setSeal(message.imports);
       return;
+    case "wasmProgress":
+      state.setWasmProgress(message.loaded, message.total);
+      return;
     case "chronicle": {
       const waiters = chronicleWaiters;
       chronicleWaiters = [];
       for (const resolve of waiters) resolve(message.entries);
       return;
     }
+    case "arcs": {
+      const waiter = arcWaiters.get(message.requestId);
+      arcWaiters.delete(message.requestId);
+      if (!waiter) return;
+      if (message.error !== null) waiter.reject(new Error(message.error));
+      else waiter.resolve(message.story);
+      return;
+    }
+    case "capsule": {
+      const waiter = capsuleWaiters.get(message.requestId);
+      capsuleWaiters.delete(message.requestId);
+      if (!waiter) return;
+      if (message.text === null) waiter.reject(new Error(message.error ?? "This world has no time capsule yet: it has not reached an ending."));
+      else waiter.resolve(message.text);
+      return;
+    }
+    case "capsuleOpened":
+      state.pushNotice(message.message, message.ok ? "calm" : "warning");
+      return;
     case "forked":
       useLabStore.getState().addFork(message.slot, message.terrain, message.frame);
       useLabStore.getState().setForkError(null);
@@ -307,11 +352,60 @@ function ensureWorker(): Worker {
   return created;
 }
 
+function rejectAll<T>(waiters: Map<number, { resolve(value: T): void; reject(error: Error): void }>, message: string): void {
+  for (const waiter of waiters.values()) waiter.reject(new Error(message));
+  waiters.clear();
+}
+
 function stopWorker(): void {
   worker?.terminate();
   worker = null;
   shareWaiters = [];
   chronicleWaiters = [];
+  rejectAll(arcWaiters, "The local world stopped.");
+  rejectAll(capsuleWaiters, "The local world stopped.");
+}
+
+function workerRequest<T>(waiters: Map<number, { resolve(value: T): void; reject(error: Error): void }>, message: (requestId: number) => MainToWorker, what: string): Promise<T> {
+  const target = worker;
+  if (!target) return Promise.reject(new Error("No local world is running."));
+  const requestId = ++requestCounter;
+  return new Promise<T>((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      waiters.delete(requestId);
+      reject(new Error(`The simulation did not return its ${what}.`));
+    }, 5000);
+    waiters.set(requestId, {
+      resolve: (value) => {
+        clearTimeout(timeout);
+        resolve(value);
+      },
+      reject: (error) => {
+        clearTimeout(timeout);
+        reject(error);
+      },
+    });
+    target.postMessage(message(requestId));
+  });
+}
+
+export function fetchWorldStory(): Promise<unknown> {
+  const state = store();
+  if (state.origin.active) return Promise.reject(new Error("Origin mode has no chronicle arcs."));
+  if (state.mode === "live") return live ? live.story() : Promise.reject(new Error("Not connected to a server."));
+  return workerRequest(arcWaiters, (requestId) => ({ type: "arcs", requestId }), "story");
+}
+
+function downloadJson(fileName: string, text: string): void {
+  const url = URL.createObjectURL(new Blob([text], { type: "application/json;charset=utf-8" }));
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = fileName;
+  anchor.rel = "noopener";
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function downloadText(fileName: string, text: string): void {
@@ -352,6 +446,93 @@ function requestLocalChronicle(): Promise<ChronicleEntry[]> {
 function stopLive(): void {
   live?.dispose();
   live = null;
+  bindPollSender(null);
+  usePollStore.getState().reset();
+  playback.reset();
+  if (playbackTimer !== null) clearInterval(playbackTimer);
+  playbackTimer = null;
+  if (rollTimer !== null) clearInterval(rollTimer);
+  rollTimer = null;
+  recapAsked = false;
+}
+
+function applyLiveFrame(frame: Frame): void {
+  const state = store();
+  state.applyFrame(frame);
+  observeStoryFrame(frame);
+  cosmosController.observeFrame(frame, frame.tick / TICKS_PER_YEAR);
+  claimPendingCitizen(frame);
+  refreshSelectedDetail();
+  if (!recapAsked) {
+    recapAsked = true;
+    void loadRecap();
+  }
+}
+
+function pumpPlayback(): void {
+  if (!live) return;
+  const frame = playback.take(performance.now());
+  if (frame) applyLiveFrame(frame);
+  store().setPlaybackBehind(playback.behind());
+}
+
+function claimPendingCitizen(frame: Frame): void {
+  const wanted = store().pendingCitizen;
+  if (wanted === null) return;
+  const citizen = frame.citizens.find((entry) => entry.id === wanted);
+  if (!citizen) {
+    if (frame.citizens.length > 0 && frame.tick > 0) {
+      store().setPendingCitizen(null);
+      store().pushNotice(`Citizen #${wanted} is not in this world any more.`, "calm");
+    }
+    return;
+  }
+  store().setPendingCitizen(null);
+  sim.select(citizen.id);
+  store().focusOn(citizen.x, citizen.y, true);
+  store().setFollowing(true);
+}
+
+async function refreshAgentRoll(connection: LiveConnection): Promise<void> {
+  try {
+    const roll = normalizeAgentRoll(await connection.agents());
+    if (live === connection) store().setAgentRoll(roll);
+  } catch {
+    if (live === connection && store().agentRoll === null) store().setAgentRoll(null);
+  }
+}
+
+async function loadRecap(): Promise<void> {
+  const connection = live;
+  if (!connection) return;
+  let lines: string[] | null = null;
+  try {
+    lines = serverRecapLines(await connection.recap());
+  } catch {
+    lines = null;
+  }
+  let chronicle: ChronicleEntry[] = [];
+  try {
+    chronicle = await connection.chronicle();
+  } catch {
+    chronicle = [];
+  }
+  if (live !== connection) return;
+  const frame = store().frame;
+  if (!frame || (frame.tick < TICKS_PER_YEAR && chronicle.length === 0 && !lines)) return;
+  store().setRecap(
+    buildRecap(
+      {
+        tick: frame.tick,
+        era: String(frame.stats.era),
+        population: frame.stats.population,
+        rung: frame.stats.escape_rung,
+        settlements: frame.settlements.map((settlement) => ({ name: settlement.name, population: settlement.population })),
+      },
+      chronicle,
+      lines,
+    ),
+  );
 }
 
 function refreshSelectedDetail(): void {
@@ -391,10 +572,10 @@ function requestInspect(citizenId: number): void {
 }
 
 export const sim = {
-  startLocal(seed: number = store().seed, settings: WorldSettings = store().worldSettings): void {
+  startLocal(seed: number = store().seed, settings: WorldSettings = store().worldSettings, saved: SavedVersion | null = null): void {
     stopLive();
     resetStory();
-    pendingReplayVersion = null;
+    pendingVersionCheck = saved !== null && saved.version !== null ? saved : null;
     useLabStore.getState().clearForks();
     const state = store();
     const clean = sanitizeSettings(settings);
@@ -464,7 +645,7 @@ export const sim = {
   startReplay(link: ReplayLink): void {
     stopLive();
     resetStory();
-    pendingReplayVersion = link.simVersion;
+    pendingVersionCheck = link.simVersion !== null ? { version: link.simVersion, what: link.savedAs ?? "This link" } : null;
     useLabStore.getState().clearForks();
     const state = store();
     const clean = sanitizeSettings(link.settings);
@@ -530,6 +711,34 @@ export const sim = {
     downloadText(chronicleFileName(meta), chronicleToMarkdown(entries, meta));
   },
 
+  async downloadCapsule(): Promise<void> {
+    const state = store();
+    if (state.mode !== "local" || state.origin.active) throw new Error("Time capsules are made by a world running in this tab.");
+    const text = await workerRequest(capsuleWaiters, (requestId) => ({ type: "capsule", requestId }), "time capsule");
+    let year = state.frame?.year ?? 0;
+    try {
+      const parsed = JSON.parse(text) as { year?: unknown };
+      if (typeof parsed.year === "number") year = parsed.year;
+    } catch {
+      year = state.frame?.year ?? 0;
+    }
+    downloadJson(capsuleFileName(state.seed, year), text);
+  },
+
+  openCapsule(read: Extract<CapsuleRead, { ok: true }>): void {
+    const state = store();
+    if (state.mode !== "local" || state.origin.active || !worker) {
+      state.pushNotice("A time capsule can be opened only in a world running in this tab.");
+      return;
+    }
+    post({ type: "openCapsule", text: read.text, capsule: capsuleCommandSafe(read) ? read.capsule : null });
+  },
+
+  startLocalWithCapsule(seed: number, settings: WorldSettings, read: Extract<CapsuleRead, { ok: true }>): void {
+    sim.startLocal(seed, settings);
+    post({ type: "openCapsule", text: read.text, capsule: capsuleCommandSafe(read) ? read.capsule : null });
+  },
+
   fork(): void {
     if (store().mode !== "local" || !worker) {
       useLabStore.getState().setForkError("Forks exist only in Local mode.");
@@ -577,15 +786,15 @@ export const sim = {
     state.setPlaying(false);
     const connection = new LiveConnection(baseUrl, {
       onTerrain: (terrain) => {
-        if (live === connection) store().setTerrain(terrain);
+        if (live !== connection) return;
+        resetLiveMoments();
+        store().setTerrain(terrain);
       },
       onFrame: (frame) => {
         if (live !== connection) return;
-        const normalized = normalizeFrame(frame);
-        store().applyFrame(normalized);
-        observeStoryFrame(normalized);
-        cosmosController.observeFrame(normalized, normalized.tick / TICKS_PER_YEAR);
-        refreshSelectedDetail();
+        if ((frame as unknown as { first?: unknown }).first === true) store().markCatchUp(frame.events ?? []);
+        playback.push(normalizeFrame(frame), performance.now());
+        pumpPlayback();
       },
       onStatus: (status) => {
         if (live === connection) store().setConnection(status);
@@ -596,9 +805,30 @@ export const sim = {
       onNotice: (message) => {
         if (live === connection) store().pushNotice(message, "calm");
       },
+      onAgents: (roll) => {
+        if (live === connection) store().setAgentRoll(normalizeAgentRoll(roll));
+      },
+      onAgentNotice: (notice) => {
+        if (live === connection) store().noteAgentNotice(notice);
+      },
+      onPoll: (message) => {
+        if (live === connection) usePollStore.getState().receive(message);
+      },
     });
     live = connection;
+    bindPollSender((text) => live === connection && connection.sendVote(text));
+    playback.reset();
+    playback.setSpeed(store().playbackSpeed);
+    playbackTimer = setInterval(pumpPlayback, PLAYBACK_PUMP_MS);
+    rollTimer = setInterval(() => void refreshAgentRoll(connection), AGENT_ROLL_REFRESH_MS);
+    void refreshAgentRoll(connection);
     void connection.start();
+  },
+
+  setPlaybackSpeed(speed: PlaybackSpeed): void {
+    playback.setSpeed(speed);
+    store().setPlaybackSpeed(speed);
+    pumpPlayback();
   },
 
   play(): void {

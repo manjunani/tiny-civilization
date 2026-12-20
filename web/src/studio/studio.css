@@ -1,0 +1,41 @@
+.hud-popover--studio {
+  width: min(360px, calc(100vw - 24px));
+  max-height: min(72vh, 640px);
+  overflow-y: auto;
+}
+
+.studio__body {
+  display: grid;
+  gap: 14px;
+}
+
+.studio__section {
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hud-line, rgba(255, 255, 255, 0.12));
+}
+
+.studio__section:first-child {
+  border-top: none;
+  padding-top: 0;
+}
+
+.studio__toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  cursor: pointer;
+}
+
+.studio__range {
+  display: grid;
+  gap: 4px;
+}
+
+.studio__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

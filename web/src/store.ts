@@ -11,8 +11,9 @@ import {
   type OriginState,
 } from "./origin/slice";
 import type { FieldGrid, FieldKind, OrganismDetail, OriginFrameView, OriginSettings, OriginTree } from "./origin/types";
-import { MAX_TOASTS, tierEvents } from "./sim/eventTiers";
+import { eventTier, MAX_TOASTS, tierEvents } from "./sim/eventTiers";
 import { appendToEventLog, EVENT_LOG_CAP, withdrawDepartedWords } from "./sim/merge";
+import { resolveColdLists, type ColdState } from "./sim/coldLists";
 import { DEFAULT_SPEED, type PlaySpeed } from "./sim/time";
 import type {
   CitizenDetail,
@@ -27,6 +28,11 @@ import type {
   WasmImportInfo,
 } from "./sim/types";
 import { LIVE_SERVER } from "./sim/liveServer";
+import type { AgentRoll } from "./sim/agentHistory";
+import type { PlaybackSpeed } from "./sim/playback";
+import { EMPTY_PRESENCE, presenceFrom, presenceFromNotice, prunePresence, type PresenceState } from "./sim/presence";
+import { withDone, type CoachMark } from "./hud/coachMarks";
+import type { Recap } from "./story/recap";
 
 export { EVENT_LOG_CAP };
 export const POPULATION_HISTORY_CAP = 360;
@@ -60,6 +66,7 @@ export interface FocusRequest {
   smooth: boolean;
   offsetX: number;
   offsetY: number;
+  minTilePx: number | null;
 }
 
 export interface WorldSettings {
@@ -80,7 +87,12 @@ export const DEFAULT_WORLD_SETTINGS: WorldSettings = {
   start: null,
 };
 
-export type HudPanel = "menu" | "box" | "tech" | "powers" | "stats" | "legend" | "net" | "settlements" | "signal" | null;
+export interface WasmLoad {
+  loaded: number;
+  total: number;
+}
+
+export type HudPanel = "menu" | "box" | "tech" | "powers" | "stats" | "legend" | "net" | "settlements" | "signal" | "studio" | "lives" | "memorial" | "toybox" | "realm" | null;
 export type GuideStep = "origin" | "click" | "ladder" | "speed";
 
 export interface Toast {
@@ -115,6 +127,9 @@ export interface SpeedChange {
 
 export type NoticeTone = "warning" | "calm";
 
+export type HudSection = "ladder" | "roster" | "minimap" | "stats" | "tools";
+export type NewWorldIntent = "new" | "remix";
+
 export interface Notice {
   id: number;
   message: string;
@@ -128,9 +143,11 @@ interface CivState {
   notices: Notice[];
   terrain: TerrainView | null;
   frame: Frame | null;
+  coldLists: ColdState | null;
   events: CivEvent[];
   history: HistorySample[];
   fresh: FreshBatch;
+  catchUpThrough: number | null;
   selectedId: number | null;
   selectedSettlement: number | null;
   following: boolean;
@@ -153,6 +170,7 @@ interface CivState {
   storyOpen: boolean;
   tabletopOpen: boolean;
   seal: SealState;
+  wasmProgress: WasmLoad | null;
   banners: Moment[];
   toasts: Toast[];
   escapeMoment: Moment | null;
@@ -161,10 +179,22 @@ interface CivState {
   relationsOverlay: boolean;
   logOpen: boolean;
   devMode: boolean;
+  smoothMap: boolean;
   hudPanel: HudPanel;
   titleOpen: boolean;
   guideStep: GuideStep | null;
   guideDone: boolean;
+  coachDone: CoachMark[];
+  hudHidden: boolean;
+  collapsed: Partial<Record<HudSection, boolean>>;
+  newWorldIntent: NewWorldIntent;
+  playbackSpeed: PlaybackSpeed;
+  playbackBehind: number;
+  presence: PresenceState;
+  agentRoll: AgentRoll | null;
+  recap: Recap | null;
+  pendingCitizen: number | null;
+  autoFramed: boolean;
   origin: OriginState;
 
   setMode(mode: Mode): void;
@@ -175,6 +205,7 @@ interface CivState {
   resetWorld(): void;
   setTerrain(terrain: TerrainView): void;
   applyFrame(frame: Frame): void;
+  markCatchUp(events: readonly CivEvent[]): void;
   select(id: number | null): void;
   selectSettlement(id: number | null): void;
   setFollowing(following: boolean): void;
@@ -183,7 +214,7 @@ interface CivState {
   setPlaying(playing: boolean): void;
   setTool(tool: InfluenceTool | null): void;
   setCamera(camera: Camera): void;
-  focusOn(x: number, y: number, smooth?: boolean, offset?: { x: number; y: number }): void;
+  focusOn(x: number, y: number, smooth?: boolean, offset?: { x: number; y: number }, minTilePx?: number | null): void;
   setSeed(seed: number): void;
   setLiveUrl(url: string): void;
   setEventFilter(filter: EventKind | "all"): void;
@@ -194,17 +225,30 @@ interface CivState {
   setStoryOpen(open: boolean): void;
   setTabletopOpen(open: boolean): void;
   setSeal(imports: WasmImportInfo[]): void;
+  setWasmProgress(loaded: number, total: number): void;
   dismissBanner(nonce: number): void;
   dismissToast(id: number): void;
   dismissEscapeMoment(): void;
   setRelationsOverlay(on: boolean): void;
   setLogOpen(open: boolean): void;
   setDevMode(on: boolean): void;
+  setSmoothMap(on: boolean): void;
   setHudPanel(panel: HudPanel): void;
   toggleHudPanel(panel: Exclude<HudPanel, null>): void;
   setTitleOpen(open: boolean): void;
   setGuideStep(step: GuideStep | null): void;
   finishGuide(): void;
+  dismissCoach(mark: CoachMark): void;
+  setHudHidden(hidden: boolean): void;
+  openNewWorld(intent: NewWorldIntent): void;
+  setPlaybackSpeed(speed: PlaybackSpeed): void;
+  setPlaybackBehind(seconds: number): void;
+  prunePresence(now: number): void;
+  noteAgentNotice(notice: unknown): void;
+  setAgentRoll(roll: AgentRoll | null): void;
+  setRecap(recap: Recap | null): void;
+  setPendingCitizen(citizen: number | null): void;
+  setAutoFramed(framed: boolean): void;
   beginOrigin(settings: OriginSettings): void;
   setOriginReady(preview: boolean): void;
   applyOriginFrame(frame: OriginFrameView): void;
@@ -340,6 +384,17 @@ function namesFromEvents(names: Record<number, string>, events: readonly CivEven
   return next ?? names;
 }
 
+export function catchUpCeiling(events: readonly CivEvent[]): number | null {
+  let ceiling: number | null = null;
+  for (const event of events) if (ceiling === null || event.id > ceiling) ceiling = event.id;
+  return ceiling;
+}
+
+export function withoutCatchUpMoments(fresh: readonly CivEvent[], catchUpThrough: number | null): CivEvent[] {
+  if (catchUpThrough === null) return fresh as CivEvent[];
+  return fresh.filter((event) => event.id > catchUpThrough || eventTier(event.kind) !== 1);
+}
+
 export function freshEvents(log: readonly CivEvent[], incoming: readonly CivEvent[]): CivEvent[] {
   const lastKnownId = log.length > 0 ? (log[log.length - 1] as CivEvent).id : Number.NEGATIVE_INFINITY;
   return incoming.filter((event) => event.id > lastKnownId).sort((a, b) => a.id - b.id);
@@ -384,9 +439,11 @@ export const useCivStore = create<CivState>()((set, get) => ({
   notices: [],
   terrain: null,
   frame: null,
+  coldLists: null,
   events: [],
   history: [],
   fresh: { events: [], nonce: 0 },
+  catchUpThrough: null,
   selectedId: null,
   selectedSettlement: null,
   following: false,
@@ -409,6 +466,7 @@ export const useCivStore = create<CivState>()((set, get) => ({
   storyOpen: false,
   tabletopOpen: false,
   seal: { status: "unknown" },
+  wasmProgress: null,
   banners: [],
   toasts: [],
   escapeMoment: null,
@@ -417,10 +475,22 @@ export const useCivStore = create<CivState>()((set, get) => ({
   relationsOverlay: false,
   logOpen: false,
   devMode: false,
+  smoothMap: true,
   hudPanel: null,
   titleOpen: false,
   guideStep: null,
   guideDone: false,
+  coachDone: [],
+  hudHidden: false,
+  collapsed: {},
+  newWorldIntent: "new",
+  playbackSpeed: 1,
+  playbackBehind: 0,
+  presence: EMPTY_PRESENCE,
+  agentRoll: null,
+  recap: null,
+  pendingCitizen: null,
+  autoFramed: false,
   origin: idleOrigin(),
 
   setMode: (mode) => set({ mode, tool: null }),
@@ -435,9 +505,11 @@ export const useCivStore = create<CivState>()((set, get) => ({
       origin: idleOrigin(state.origin.settings, state.origin.speed),
       terrain: null,
       frame: null,
+      coldLists: null,
       events: [],
       history: [],
       fresh: { events: [], nonce: ++freshCounter },
+      catchUpThrough: null,
       selectedId: null,
       selectedSettlement: null,
       following: false,
@@ -452,25 +524,37 @@ export const useCivStore = create<CivState>()((set, get) => ({
       escapeMoment: null,
       rungFlash: null,
       rungPulse: null,
+      presence: EMPTY_PRESENCE,
+      agentRoll: null,
+      recap: null,
+      playbackBehind: 0,
+      autoFramed: false,
     }));
   },
-  setTerrain: (terrain) => set({ terrain }),
-  applyFrame: (frame) => {
+  markCatchUp: (events) => set({ catchUpThrough: catchUpCeiling(events) }),
+  setTerrain: (terrain) => set((state) => (state.terrain === null || state.terrain === terrain ? { terrain } : { terrain, coldLists: null })),
+  applyFrame: (incoming) => {
     const state = get();
+    const restarted = state.frame !== null && incoming.tick < state.frame.tick;
+    const cold = resolveColdLists(restarted ? null : state.coldLists, incoming);
+    const frame = cold.frame;
     const selectedStillAlive =
       state.selectedId === null || frame.citizens.some((citizen) => citizen.id === state.selectedId);
     const settlementStillThere =
       state.selectedSettlement === null || frame.settlements.some((entry) => entry.id === state.selectedSettlement);
     const live = state.mode === "live";
     const fresh = freshEvents(state.events, frame.events);
+    const shown = withoutCatchUpMoments(fresh, state.catchUpThrough);
     set({
       frame,
+      coldLists: cold.state,
       events: withdrawDepartedWords(appendToEventLog(state.events, frame.events, EVENT_LOG_CAP), live ? fresh : []),
-      fresh: fresh.length > 0 ? { events: fresh, nonce: ++freshCounter } : state.fresh,
+      fresh: shown.length > 0 ? { events: shown, nonce: ++freshCounter } : state.fresh,
       history: nextHistory(state.history, frame),
       departedAgents: live ? nextDepartedAgents(state.departedAgents, fresh, frame) : state.departedAgents,
+      presence: fresh.length > 0 ? presenceFrom(state.presence, fresh, state.citizenNames, Date.now()) : state.presence,
       citizenNames: namesFromCitizens(namesFromEvents(state.citizenNames, frame.events), frame),
-      ...quietWhileTitled(state.titleOpen, momentsFor(state.frame, frame, fresh, state.banners, state.toasts)),
+      ...quietWhileTitled(state.titleOpen, momentsFor(state.frame, frame, shown, state.banners, state.toasts)),
       ...(selectedStillAlive ? {} : { selectedId: null, detail: null, following: false }),
       ...(settlementStillThere ? {} : { selectedSettlement: null }),
     });
@@ -505,8 +589,8 @@ export const useCivStore = create<CivState>()((set, get) => ({
   setPlaying: (playing) => set({ playing }),
   setTool: (tool) => set({ tool }),
   setCamera: (camera) => set({ camera }),
-  focusOn: (x, y, smooth = false, offset = { x: 0, y: 0 }) =>
-    set({ focusRequest: { x, y, nonce: ++focusCounter, smooth, offsetX: offset.x, offsetY: offset.y }, following: false }),
+  focusOn: (x, y, smooth = false, offset = { x: 0, y: 0 }, minTilePx = null) =>
+    set({ focusRequest: { x, y, nonce: ++focusCounter, smooth, offsetX: offset.x, offsetY: offset.y, minTilePx }, following: false }),
   setSeed: (seed) => set({ seed }),
   setLiveUrl: (liveUrl) => set({ liveUrl }),
   setEventFilter: (eventFilter) => set({ eventFilter }),
@@ -516,6 +600,7 @@ export const useCivStore = create<CivState>()((set, get) => ({
   setLabOpen: (labOpen) => set(labOpen ? { labOpen, storyOpen: false } : { labOpen }),
   setStoryOpen: (storyOpen) => set(storyOpen ? { storyOpen, labOpen: false, hudPanel: null } : { storyOpen }),
   setTabletopOpen: (tabletopOpen) => set(tabletopOpen ? { tabletopOpen, hudPanel: null } : { tabletopOpen }),
+  setWasmProgress: (loaded, total) => set({ wasmProgress: { loaded: Math.max(0, loaded), total: Math.max(1, total, loaded) } }),
   setSeal: (imports) =>
     set({ seal: imports.length === 0 ? { status: "sealed", imports: [] } : { status: "open", imports } }),
   dismissBanner: (nonce) => set((state) => ({ banners: state.banners.filter((banner) => banner.nonce !== nonce) })),
@@ -524,11 +609,29 @@ export const useCivStore = create<CivState>()((set, get) => ({
   setRelationsOverlay: (relationsOverlay) => set({ relationsOverlay }),
   setLogOpen: (logOpen) => set({ logOpen, hudPanel: null }),
   setDevMode: (devMode) => set({ devMode }),
+  setSmoothMap: (smoothMap) => set({ smoothMap }),
   setHudPanel: (hudPanel) => set({ hudPanel }),
   toggleHudPanel: (panel) => set((state) => ({ hudPanel: state.hudPanel === panel ? null : panel })),
   setTitleOpen: (titleOpen) => set({ titleOpen }),
   setGuideStep: (guideStep) => set({ guideStep }),
   finishGuide: () => set({ guideStep: null, guideDone: true }),
+  dismissCoach: (mark) => set((state) => ({ coachDone: withDone(state.coachDone, mark) })),
+  setHudHidden: (hudHidden) => set(hudHidden ? { hudHidden, hudPanel: null } : { hudHidden }),
+  openNewWorld: (newWorldIntent) => set({ newWorldIntent, newWorldOpen: true, hudPanel: null }),
+  setPlaybackSpeed: (playbackSpeed) => set({ playbackSpeed }),
+  setPlaybackBehind: (seconds) => set((state) => (Math.round(state.playbackBehind) === Math.round(seconds) ? {} : { playbackBehind: seconds })),
+  prunePresence: (now) => set((state) => {
+    const presence = prunePresence(state.presence, now);
+    return presence === state.presence ? {} : { presence };
+  }),
+  noteAgentNotice: (notice) => set((state) => {
+    const presence = presenceFromNotice(state.presence, notice, Date.now());
+    return presence === state.presence ? {} : { presence };
+  }),
+  setAgentRoll: (agentRoll) => set({ agentRoll }),
+  setRecap: (recap) => set({ recap }),
+  setPendingCitizen: (pendingCitizen) => set({ pendingCitizen }),
+  setAutoFramed: (autoFramed) => set({ autoFramed }),
   beginOrigin: (settings) => set((state) => ({ origin: { ...idleOrigin(settings, state.origin.speed), active: true } })),
   setOriginReady: (preview) => set((state) => ({ origin: { ...state.origin, preview } })),
   applyOriginFrame: (frame) =>

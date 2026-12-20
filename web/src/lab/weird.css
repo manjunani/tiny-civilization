@@ -1,0 +1,164 @@
+.weird-panel__intro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.weird-panel__intro p {
+  flex: 1 1 320px;
+  margin: 0;
+}
+
+.weird-podium {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.weird-podium__step {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+
+.weird-podium__step[data-place="1"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.weird-podium__place {
+  font-weight: 600;
+  font-size: 0.8rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent-strong);
+}
+
+.weird-podium__score {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.weird-podium__reasons {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.weird-podium__facts {
+  margin: 0;
+}
+
+.weird-podium__step .btn {
+  align-self: flex-start;
+  margin-top: auto;
+}
+
+.weird-rest {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.weird-rest__row {
+  display: grid;
+  grid-template-columns: 9rem 3rem 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.weird-rest__score {
+  text-align: right;
+}
+
+.weird-rest__reason {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 560px) {
+  .weird-rest__row {
+    grid-template-columns: 1fr auto;
+  }
+
+  .weird-rest__score,
+  .weird-rest__reason {
+    grid-column: 1;
+  }
+}
+
+.weird-presets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+}
+
+.weird-presets__btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.weird-presets__btn:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.weird-presets__btn.is-current {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.weird-presets__btn:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+.weird-presets__label {
+  font-weight: 600;
+}
+
+.weird-lens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+
+.weird-lens__option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  cursor: pointer;
+}
+
+.weird-podium__headline {
+  margin: 0;
+  font-weight: 500;
+}

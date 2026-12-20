@@ -1,0 +1,22 @@
+{
+  "format": "tiny-civilization-gallery",
+  "version": 1,
+  "title": "Curated seeds",
+  "entries": [
+    { "seed": 42, "map": "Earth", "cradle": "Nile", "mode": "Freedom", "citizens": 40, "title": "The river's calendar", "hook": "Two banks and one flood: a valley that lives by the river's clock.", "sim": 5 },
+    { "seed": 7, "map": "Earth", "cradle": "TwoRivers", "mode": "Freedom", "citizens": 40, "title": "Between two rivers", "hook": "Two cradles on one floodplain, and only so much good land.", "sim": 5 },
+    { "seed": 1234, "map": "Earth", "cradle": "Indus", "mode": "Freedom", "citizens": 40, "title": "The wide plain", "hook": "Flood-recession farming on a broad plain where writing can come early.", "sim": 5 },
+    { "seed": 31337, "map": "Earth", "cradle": "Andes", "mode": "Freedom", "citizens": 40, "title": "Thin air", "hook": "Steep fields and cold nights: terraces or hunger.", "sim": 5 },
+    { "seed": 9001, "map": "Earth", "cradle": "YellowRiver", "mode": "Freedom", "citizens": 40, "title": "Sorrow and plenty", "hook": "A river that feeds one year and drowns the next.", "sim": 5 },
+    { "seed": 777, "map": "Earth", "cradle": "EastAfrica", "mode": "Freedom", "citizens": 40, "title": "The long walk", "hook": "Where it began: a rift valley and a whole world beyond it.", "sim": 5 },
+    { "seed": 4242, "map": "Earth", "cradle": "NigerBend", "mode": "Freedom", "citizens": 40, "title": "The bend", "hook": "A river bend at the edge of the dry country.", "sim": 5 },
+    { "seed": 1999, "map": "Earth", "cradle": "Mesoamerica", "mode": "Freedom", "citizens": 40, "title": "Between two oceans", "hook": "Maize country on a narrow land between two seas.", "sim": 5 },
+    { "seed": 2026, "map": "Island", "mode": "Freedom", "citizens": 40, "title": "Nowhere to run", "hook": "One island, forty people, and no way off it.", "sim": 5 },
+    { "seed": 5, "map": "Island", "mode": "Freedom", "citizens": 30, "title": "The smallest band", "hook": "Thirty souls, the fewest the world allows. Every death counts.", "sim": 5 },
+    { "seed": 60000, "map": "Earth", "cradle": "Nile", "mode": "Freedom", "citizens": 50, "title": "A crowd from day one", "hook": "Fifty people on the Nile, all wanting the same fields.", "sim": 5 },
+    { "seed": 88, "map": "Island", "mode": "Directive", "scenario": "PeaceAndTrade", "citizens": 40, "title": "Rivals", "hook": "Two rival settlements on one island from the very first day.", "sim": 5 },
+    { "seed": 314159, "map": "Island", "mode": "Directive", "scenario": "Pandemic", "citizens": 40, "title": "Plague year", "hook": "Sickness arrives in year one. Can they find medicine in time?", "sim": 5 },
+    { "seed": 271828, "map": "Earth", "mode": "Directive", "scenario": "LiteracyDrive", "citizens": 40, "title": "The race to write", "hook": "A deadline in year eight: letters before the clock runs out.", "sim": 5 },
+    { "seed": 1618, "map": "Earth", "mode": "Directive", "scenario": "ClimateShock", "citizens": 40, "title": "Longer winters", "hook": "Every winter is longer than the last. Houses or graves.", "sim": 5 }
+  ]
+}

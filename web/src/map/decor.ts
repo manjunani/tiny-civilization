@@ -54,14 +54,56 @@ export function buildingsSignature(buildings: readonly Building[], era: string):
   return signature;
 }
 
+function drawTemple(graphics: Graphics, left: number, top: number, size: number, fill: number, roof: number): void {
+  const pediment = Math.max(1.6, size * 0.4);
+  graphics.rect(left - 0.6, top + size - 1, size + 1.2, 1).fill(BUILDING_OUTLINE);
+  graphics.rect(left, top + pediment * 0.4, size, size - pediment * 0.4 - 1).fill(fill).stroke({ width: 0.6, color: BUILDING_OUTLINE });
+  for (let index = 1; index < 4; index += 1) graphics.rect(left + (size * index) / 4 - 0.35, top + pediment * 0.5, 0.7, size - pediment * 0.5 - 1).fill(0xc9bfa8);
+  graphics.poly([left - 0.8, top + pediment * 0.45, left + size / 2, top - pediment * 0.55, left + size + 0.8, top + pediment * 0.45]).fill(roof).stroke({ width: 0.6, color: BUILDING_OUTLINE });
+}
+
+function drawInstitution(graphics: Graphics, left: number, top: number, size: number, fill: number, roof: number): void {
+  const cornice = Math.max(1.4, size * 0.22);
+  graphics.rect(left - 0.6, top + size - 1, size + 1.2, 1).fill(BUILDING_OUTLINE);
+  graphics.rect(left, top + cornice, size, size - cornice - 1).fill(fill).stroke({ width: 0.6, color: BUILDING_OUTLINE });
+  for (let index = 1; index < 5; index += 1) graphics.rect(left + (size * index) / 5 - 0.3, top + cornice + 0.6, 0.6, size - cornice - 2).fill(0xc9bfa8);
+  graphics.rect(left - 0.8, top, size + 1.6, cornice).fill(roof).stroke({ width: 0.5, color: BUILDING_OUTLINE });
+  graphics.rect(left + size / 2 - 0.8, top + size - 3, 1.6, 2).fill(BUILDING_OUTLINE);
+}
+
+function drawMarket(graphics: Graphics, left: number, top: number, size: number, fill: number, roof: number): void {
+  const awning = Math.max(2, size * 0.38);
+  graphics.rect(left, top + awning * 0.6, size, size - awning * 0.6).fill(fill).stroke({ width: 0.6, color: BUILDING_OUTLINE });
+  const stripes = 4;
+  for (let index = 0; index < stripes; index += 1) {
+    graphics.rect(left - 0.5 + ((size + 1) * index) / stripes, top, (size + 1) / stripes, awning).fill(index % 2 === 0 ? roof : 0xf8fafc);
+  }
+  graphics.rect(left - 0.5, top, size + 1, awning).stroke({ width: 0.5, color: BUILDING_OUTLINE });
+  graphics.circle(left + size * 0.3, top + size * 0.72, Math.max(0.6, size * 0.1)).fill(0xc08a2c);
+  graphics.circle(left + size * 0.68, top + size * 0.72, Math.max(0.6, size * 0.1)).fill(0x65a30d);
+}
+
 export function drawBuildings(graphics: Graphics, buildings: readonly Building[], era: Era, minWorldSize = 0): void {
   graphics.clear();
   const skin = ERA_SKINS[era] ?? ERA_SKINS.Stone;
   for (const building of buildings) {
+    if (building.kind === "Wonder") continue;
     const style = BUILDING_STYLES[building.kind] ?? BUILDING_STYLES.House;
     const size = Math.max(style.size, minWorldSize);
     const left = building.x * TILE_PX + (TILE_PX - size) / 2;
     const top = building.y * TILE_PX + (TILE_PX - size) / 2;
+    if (building.kind === "Temple") {
+      drawTemple(graphics, left, top, size, style.fill, style.roof);
+      continue;
+    }
+    if (building.kind === "Institution") {
+      drawInstitution(graphics, left, top, size, style.fill, style.roof);
+      continue;
+    }
+    if (building.kind === "Market") {
+      drawMarket(graphics, left, top, size, style.fill, style.roof);
+      continue;
+    }
     if (building.kind === "House") {
       if (skin.round) {
         graphics.circle(center(building.x), center(building.y), size / 2 + 0.3).fill(skin.wall).stroke({ width: 0.8, color: BUILDING_OUTLINE });

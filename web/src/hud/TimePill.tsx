@@ -5,7 +5,10 @@ import { mapApi } from "../map/mapApi";
 import { viewLatitude } from "../map/seasons";
 import { NAMED_SPEEDS, dateInWords, localSeason, speedName } from "../sim/time";
 import { useCivStore } from "../store";
+import { PlaybackControls } from "./PlaybackControls";
 import { Icon, weatherIcon } from "../ui/Icon";
+import { climateNote } from "../realm/queries";
+import "../realm/realm.css";
 
 export function useViewLatitude(): number | null {
   const terrain = useCivStore((state) => state.terrain);
@@ -29,6 +32,19 @@ function DateLabel() {
         <Icon name={weatherIcon(weather)} size={16} />
       </span>
       <span>{dateInWords(season, year)}</span>
+    </span>
+  );
+}
+
+function ClimateNote() {
+  const climate = useCivStore((state) => state.frame?.climate ?? null);
+  const hazards = useCivStore((state) => state.frame?.hazards);
+  const year = useCivStore((state) => state.frame?.year);
+  const note = climateNote(climate, hazards, year);
+  if (note === null) return null;
+  return (
+    <span className={`climate-note ${note.tone === "bad" ? "climate-note--bad" : ""}`} role="status" title={note.long} aria-label={note.long}>
+      {note.short}
     </span>
   );
 }
@@ -72,6 +88,8 @@ export function TimePill() {
           {live ? "LIVE" : connection === "connecting" ? "CONNECTING" : "OFFLINE"} · {agents} agent{agents === 1 ? "" : "s"}
         </span>
         <DateLabel />
+        <ClimateNote />
+        <PlaybackControls />
         {devMode && <DevReadout />}
       </div>
     );
@@ -93,6 +111,7 @@ export function TimePill() {
         <span className="visually-hidden">{playing ? "Pause" : "Play"}</span>
       </button>
       <DateLabel />
+      <ClimateNote />
       <div className="speed-group" role="radiogroup" aria-label={`Speed, now ${playing ? speedName(speed) : "paused"}`}>
         {NAMED_SPEEDS.map((entry, index) => (
           <button

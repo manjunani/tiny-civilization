@@ -1,0 +1,187 @@
+.realm-tie {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--hud-hover);
+}
+
+.realm-bars {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  height: 4px;
+}
+
+.realm-bar {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  max-width: 100%;
+}
+
+.realm-bar--kin {
+  background: #60a5fa;
+}
+
+.realm-bar--trade {
+  background: var(--hud-gold);
+}
+
+.realm-bar--grievance {
+  background: var(--hud-bad);
+}
+
+.realm-tenets {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--hud-muted);
+}
+
+.realm-faith[data-kind="River"] .lore-item__name {
+  color: #7dd3fc;
+}
+
+.realm-faith[data-kind="Ancestors"] .lore-item__name {
+  color: #e7dcc4;
+}
+
+.realm-faith[data-kind="Sky"] .lore-item__name {
+  color: #c4b5fd;
+}
+
+.realm-faith[data-kind="Earth"] .lore-item__name {
+  color: #86efac;
+}
+
+.realm-craft--lost .lore-item__name {
+  text-decoration: line-through;
+  color: var(--hud-muted);
+}
+
+.realm-craft--barred {
+  opacity: 0.5;
+  background: transparent;
+  border: 1px dashed var(--hud-border, rgba(255, 255, 255, 0.18));
+}
+
+.realm-quarantine {
+  border-color: rgba(132, 204, 22, 0.45);
+  background: rgba(132, 204, 22, 0.1);
+}
+
+.realm-quarantine strong {
+  color: #a3e635;
+}
+
+.realm-wealth {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.realm-panel {
+  width: 360px;
+}
+
+.realm-panel__body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.realm-panel__body section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.realm-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 40px;
+  padding: 0 12px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  color: var(--hud-text);
+}
+
+.realm-chip__count {
+  font-size: 12px;
+  color: var(--hud-bad);
+}
+
+.climate-note {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: #fbbf24;
+  background: rgba(217, 119, 6, 0.16);
+  border: 1px solid rgba(217, 119, 6, 0.4);
+}
+
+.climate-note--bad {
+  color: #fdba74;
+  background: rgba(234, 88, 12, 0.18);
+  border-color: rgba(234, 88, 12, 0.45);
+}
+
+.legend-glyph {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 6px;
+  border-radius: 3px;
+  vertical-align: -2px;
+}
+
+.legend-glyph--road {
+  height: 6px;
+  border-radius: 2px;
+  vertical-align: 1px;
+}
+
+.legend-glyph--round {
+  border-radius: 50%;
+}
+
+.title-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: min(260px, 70vw);
+  margin: 10px auto 0;
+  font-size: 12px;
+  color: var(--hud-muted);
+  text-align: center;
+}
+
+.title-progress__track {
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.title-progress__fill {
+  display: block;
+  height: 100%;
+  background: var(--hud-accent);
+  transition: width 160ms linear;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .title-progress__fill {
+    transition: none;
+  }
+}

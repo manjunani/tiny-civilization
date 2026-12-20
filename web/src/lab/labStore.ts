@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import { DEFAULT_WORLD_SETTINGS, type WorldSettings } from "../store";
 import type { ForkSlot, Frame, HeadlessResult, TerrainView, TileChange } from "../sim/types";
+import type { PresetId } from "./presets";
+import type { WorldMetrics } from "./weirdness";
 
 export const DEFAULT_TOURNAMENT_SEEDS = 50;
 export const MAX_TOURNAMENT_SEEDS = 200;
@@ -17,6 +19,17 @@ export interface TournamentState {
   settings: WorldSettings;
 }
 
+export interface WeirdRunState {
+  runId: number;
+  running: boolean;
+  total: number;
+  years: number;
+  worlds: WorldMetrics[];
+  error: string | null;
+  settings: WorldSettings;
+  preset: PresetId;
+}
+
 export interface ForkView {
   slot: ForkSlot;
   width: number;
@@ -29,6 +42,7 @@ export interface ForkView {
 
 interface LabState {
   tournament: TournamentState;
+  weird: WeirdRunState;
   forks: ForkView[];
   forkRunning: boolean;
   forkError: string | null;
@@ -37,6 +51,11 @@ interface LabState {
   addResult(runId: number, result: HeadlessResult): void;
   finishTournament(runId: number, error: string | null): void;
   cancelTournament(): void;
+  startWeird(runId: number, total: number, years: number, settings: WorldSettings, preset?: PresetId): void;
+  setWeirdPreset(preset: PresetId): void;
+  addWeird(runId: number, world: WorldMetrics): void;
+  finishWeird(runId: number, error: string | null): void;
+  cancelWeird(): void;
   addFork(slot: ForkSlot, terrain: TerrainView, frame: Frame): void;
   updateFork(slot: ForkSlot, frame: Frame): void;
   noteApplied(slot: ForkSlot, label: string): void;
@@ -56,6 +75,17 @@ const EMPTY_TOURNAMENT: TournamentState = {
   settings: DEFAULT_WORLD_SETTINGS,
 };
 
+const EMPTY_WEIRD: WeirdRunState = {
+  runId: 0,
+  running: false,
+  total: 0,
+  years: 0,
+  worlds: [],
+  error: null,
+  settings: DEFAULT_WORLD_SETTINGS,
+  preset: "weird",
+};
+
 export function applyTileChanges(tiles: readonly number[], width: number, changes: readonly TileChange[]): number[] {
   if (changes.length === 0) return tiles as number[];
   const next = tiles.slice();
@@ -68,6 +98,7 @@ export function applyTileChanges(tiles: readonly number[], width: number, change
 
 export const useLabStore = create<LabState>()((set) => ({
   tournament: EMPTY_TOURNAMENT,
+  weird: EMPTY_WEIRD,
   forks: [],
   forkRunning: false,
   forkError: null,
@@ -85,6 +116,14 @@ export const useLabStore = create<LabState>()((set) => ({
       state.tournament.runId === runId ? { tournament: { ...state.tournament, running: false, error } } : {},
     ),
   cancelTournament: () => set((state) => ({ tournament: { ...state.tournament, running: false } })),
+  startWeird: (runId, total, years, settings, preset = "weird") =>
+    set({ weird: { runId, running: true, total, years, worlds: [], error: null, settings, preset } }),
+  setWeirdPreset: (preset) => set((state) => ({ weird: { ...state.weird, preset } })),
+  addWeird: (runId, world) =>
+    set((state) => (state.weird.runId === runId ? { weird: { ...state.weird, worlds: state.weird.worlds.concat(world) } } : {})),
+  finishWeird: (runId, error) =>
+    set((state) => (state.weird.runId === runId ? { weird: { ...state.weird, running: false, error } } : {})),
+  cancelWeird: () => set((state) => ({ weird: { ...state.weird, running: false } })),
   addFork: (slot, terrain, frame) =>
     set((state) => {
       const view: ForkView = {

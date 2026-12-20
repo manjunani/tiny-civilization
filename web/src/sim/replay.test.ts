@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildReplayFragment, commandsAllowedIn, parseReplayFragment, settingsFromParams } from "./replay";
+import { buildReplayFragment, commandsAllowedIn, parseReplayFragment, settingsFromParams, simVersionWarning } from "./replay";
 import type { CommandLogEntry, Config } from "./types";
 
 const LOG: CommandLogEntry[] = [
@@ -92,5 +92,14 @@ describe("simulation version in replay links", () => {
   it("ignores a malformed version", () => {
     expect(buildReplayFragment(config("Freedom"), [], 100, "<b>")).not.toContain("sim=");
     expect(parseReplayFragment("#seed=1&sim=%3Cb%3E")?.simVersion).toBeNull();
+  });
+});
+
+describe("saved simulation version warning", () => {
+  it("warns only when a saved world's version differs from the running core", () => {
+    expect(simVersionWarning("4", 5, "This exhibit")).toBe("This exhibit was made with simulation version 4; this build runs version 5, so the world may differ.");
+    expect(simVersionWarning("5", 5, "This seed")).toBeNull();
+    expect(simVersionWarning(null, 5, "This seed")).toBeNull();
+    expect(simVersionWarning("4", undefined, "This link")).toBeNull();
   });
 });

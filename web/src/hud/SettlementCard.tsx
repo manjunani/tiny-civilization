@@ -1,9 +1,14 @@
+import { ShareCardButton } from "../cards/ShareCardButton";
 import { sim } from "../sim/controller";
 import type { Settlement, SettlementRelation } from "../sim/types";
 import { useCivStore } from "../store";
 import { formatInteger, splitWords } from "../ui/format";
 import { Icon } from "../ui/Icon";
 import { MagnitudeBar } from "../ui/Meter";
+import { SettlementLore, TabooNotice } from "../lore/ui/SettlementLore";
+import { cultureLines } from "./settlementWords";
+import { SettlementRealm } from "../realm/ui/SettlementRealm";
+import { SettlementSaga } from "../saga/ui/SettlementSaga";
 
 export function relationWord(value: number): { word: string; tone: "good" | "watch" | "bad" } {
   if (value <= -40) return { word: "raiding", tone: "bad" };
@@ -76,7 +81,7 @@ export function SettlementCard({ settlementId }: { settlementId: number }) {
   const { prophets, contrarians } = settlement.factions;
   const factionTotal = prophets + contrarians;
   const prophetShare = factionTotal === 0 ? 0 : (prophets / factionTotal) * 100;
-  const culture = settlement.culture;
+  const way = cultureLines(settlement);
 
   return (
     <>
@@ -99,6 +104,7 @@ export function SettlementCard({ settlementId }: { settlementId: number }) {
               Leader
             </button>
           )}
+          <ShareCardButton request={{ kind: "settlement", id: settlement.id }} />
           <button type="button" className="hud-btn" onClick={close} title="Close (Esc)">
             <Icon name="close" size={14} />
             Close
@@ -135,24 +141,16 @@ export function SettlementCard({ settlementId }: { settlementId: number }) {
             <span className="factions__contrarians" style={{ width: `${100 - prophetShare}%` }} />
           </div>
         )}
-        <h3 className="drawer__section">Culture</h3>
-        {culture ? (
-          <dl className="facts">
-            <div className="fact">
-              <dt>Motto</dt>
-              <dd className="culture__motto">“{culture.motto}”</dd>
-            </div>
-            <div className="fact">
-              <dt>Festival</dt>
-              <dd>{splitWords(String(culture.festival_season))}</dd>
-            </div>
-            <div className="fact">
-              <dt>Taboo</dt>
-              <dd>{splitWords(String(culture.taboo))}</dd>
-            </div>
-          </dl>
+        <h3 className="drawer__section">Way of life</h3>
+        <TabooNotice settlement={settlement} />
+        {way.length > 0 ? (
+          <ul className="way-of-life">
+            {way.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
         ) : (
-          <p className="empty">No culture recorded yet.</p>
+          <p className="empty">No customs recorded yet.</p>
         )}
         {settlement.library.length > 0 && (
           <>
@@ -160,6 +158,9 @@ export function SettlementCard({ settlementId }: { settlementId: number }) {
             <p className="hint">{settlement.library.join(", ")}</p>
           </>
         )}
+        <SettlementLore settlement={settlement} />
+        <SettlementRealm settlement={settlement} />
+        <SettlementSaga settlement={settlement} />
         <h3 className="drawer__section">Relations</h3>
         {settlement.relations.length === 0 ? (
           <p className="empty">No contact with other settlements.</p>

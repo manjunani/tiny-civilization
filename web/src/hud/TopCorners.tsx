@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
+import { hasRealmNews, RealmPanel } from "../realm/ui/RealmPanel";
 import { sim } from "../sim/controller";
+import { liveShareUrl, worldShareUrl } from "../sim/deepLink";
 import { LIVE_SERVER } from "../sim/liveServer";
 import { SCENARIOS } from "../sim/scenarios";
 import { SHOCK_LABELS } from "../sim/scenarios";
@@ -70,9 +72,23 @@ function MenuPanel() {
   const seed = useCivStore((state) => state.seed);
   const settings = useCivStore((state) => state.worldSettings);
   const devMode = useCivStore((state) => state.devMode);
+  const smoothMap = useCivStore((state) => state.smoothMap);
+  const earthMap = useCivStore((state) => state.terrain?.map === "Earth");
   const origin = useCivStore((state) => state.origin.active);
   const terrainReady = useCivStore((state) => state.terrain !== null);
   const [shareLabel, setShareLabel] = useTransientLabel("Copy replay link");
+  const [worldLabel, setWorldLabel] = useTransientLabel("Copy world link");
+  const [liveLabel, setLiveLabel] = useTransientLabel("Copy live link");
+  const selectedId = useCivStore((state) => state.selectedId);
+
+  const copyLink = async (link: string, done: (label: string) => void, label: string) => {
+    try {
+      await navigator.clipboard.writeText(link);
+      done(label);
+    } catch {
+      window.prompt("Copy this link", link);
+    }
+  };
   const [chronicleBusy, setChronicleBusy] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const close = () => useCivStore.getState().setHudPanel(null);
@@ -131,7 +147,7 @@ function MenuPanel() {
           className="menu__item"
           onClick={() => {
             close();
-            useCivStore.getState().setNewWorldOpen(true);
+            useCivStore.getState().openNewWorld("new");
           }}
         >
           <Icon name="add" size={16} />
@@ -151,6 +167,39 @@ function MenuPanel() {
           <button type="button" className="menu__item" disabled={!ready} onClick={() => void share()} title="Seed and your commands live in the link's fragment; nothing is uploaded">
             <Icon name="link" size={16} />
             {shareLabel}
+          </button>
+        )}
+        {mode === "local" && !origin && (
+          <button
+            type="button"
+            className="menu__item"
+            onClick={() => void copyLink(worldShareUrl(window.location.href, seed, settings), setWorldLabel, "World link copied")}
+            title="Seed, mode, map and cradle in the address: anyone who opens it starts this same world from day one"
+          >
+            <Icon name="link" size={16} />
+            {worldLabel}
+          </button>
+        )}
+        {mode === "local" && !origin && (
+          <button
+            type="button"
+            className="menu__item"
+            onClick={() => useCivStore.getState().openNewWorld("remix")}
+            title="Start again from the same seed and settings, then nudge it your own way"
+          >
+            <Icon name="refresh" size={16} />
+            Remix this world…
+          </button>
+        )}
+        {mode === "live" && (
+          <button
+            type="button"
+            className="menu__item"
+            onClick={() => void copyLink(liveShareUrl(window.location.href, selectedId), setLiveLabel, "Live link copied")}
+            title={selectedId === null ? "A link that opens this shared world" : "A link that opens this shared world on the selected citizen"}
+          >
+            <Icon name="link" size={16} />
+            {selectedId === null ? liveLabel : liveLabel === "Copy live link" ? `Copy live link to #${selectedId}` : liveLabel}
           </button>
         )}
         {!origin && (
@@ -185,6 +234,18 @@ function MenuPanel() {
             Back to my own world
           </button>
         )}
+        <button
+          type="button"
+          className="menu__item"
+          aria-pressed={smoothMap}
+          disabled={!earthMap}
+          onClick={() => useCivStore.getState().setSmoothMap(!smoothMap)}
+          title={earthMap ? "Smooth map blends the Earth's terrain with relief shading and drawn coastlines; classic tiles show every tile as a square. The simulation is the same either way." : "Map style applies to the Earth map"}
+        >
+          <Icon name="globe" size={16} />
+          Smooth map
+          <span className="menu__state">{smoothMap ? "On" : "Off · classic tiles"}</span>
+        </button>
         <button type="button" className="menu__item" aria-pressed={devMode} onClick={() => useCivStore.getState().setDevMode(!devMode)}>
           <Icon name="code" size={16} />
           {devMode ? "Hide tick and Step" : "Show tick and Step"}
@@ -395,6 +456,20 @@ function ShockChip() {
   );
 }
 
+function RealmChip() {
+  const open = useCivStore((state) => state.hudPanel === "realm");
+  const toggle = useCivStore((state) => state.toggleHudPanel);
+  const news = useCivStore((state) => hasRealmNews(state.frame));
+  const wars = useCivStore((state) => (state.frame?.ties ?? []).filter((tie) => tie.standing === "War").length);
+  if (!news) return null;
+  return (
+    <button type="button" className="realm-chip glass" aria-expanded={open} aria-haspopup="dialog" onClick={() => toggle("realm")} title="Faiths, diplomacy, sickness and the far people">
+      <span>Realm</span>
+      {wars > 0 && <span className="mono realm-chip__count">{wars} at war</span>}
+    </button>
+  );
+}
+
 export function TopRight() {
   const era = useCivStore((state) => state.frame?.stats.era);
   const panel = useCivStore((state) => state.hudPanel);
@@ -407,6 +482,7 @@ export function TopRight() {
       <div className="top-right__row">
         <ShockChip />
         <ScenarioChip />
+        <RealmChip />
         <button
           type="button"
           className="era-chip glass"
@@ -433,6 +509,7 @@ export function TopRight() {
       </div>
       {panel === "tech" && <TechTree />}
       {panel === "box" && <BoxPopover />}
+      {panel === "realm" && <RealmPanel />}
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dateInWords, dayNightVisible, localSeason, nightAlpha, speedForKey, speedName, NAMED_SPEEDS } from "./time";
+import { dateInWords, dayNightShown, dayNightVisible, DAWN_COLOR, DUSK_COLOR, localSeason, nextTickRate, NIGHT_COLOR, nightAlpha, skyTint, speedForKey, speedName, NAMED_SPEEDS } from "./time";
 
 describe("dateInWords", () => {
   it("writes the season and year", () => {
@@ -67,5 +67,45 @@ describe("localSeason", () => {
 
   it("passes the season through without a latitude", () => {
     expect(localSeason("Autumn", null)).toBe("Autumn");
+  });
+});
+
+describe("sky tint", () => {
+  it("is dark blue at night and clear by day", () => {
+    expect(skyTint(2)).toEqual({ color: NIGHT_COLOR, alpha: 0.42 });
+    expect(skyTint(12).alpha).toBe(0);
+  });
+
+  it("warms at dawn and dusk", () => {
+    expect(skyTint(6).color).toBe(DAWN_COLOR);
+    expect(skyTint(19).color).toBe(DUSK_COLOR);
+    expect(skyTint(5).alpha).toBeGreaterThan(skyTint(6).alpha);
+    expect(skyTint(24 * 3 + 20).color).toBe(skyTint(20).color);
+  });
+});
+
+describe("observed tick rate", () => {
+  it("measures ticks per second and smooths", () => {
+    let sample = nextTickRate(null, 100, 0);
+    expect(sample.rate).toBeNull();
+    sample = nextTickRate(sample, 102, 1000);
+    expect(sample.rate).toBe(2);
+    sample = nextTickRate(sample, 112, 2000);
+    expect(sample.rate).toBeCloseTo(2 + (10 - 2) * 0.3);
+  });
+
+  it("ignores repeats and quick bursts, restarts on a rewind", () => {
+    const first = nextTickRate(nextTickRate(null, 10, 0), 12, 1000);
+    expect(nextTickRate(first, 12, 2000)).toBe(first);
+    expect(nextTickRate(first, 13, 1100)).toBe(first);
+    expect(nextTickRate(first, 0, 3000).tick).toBe(0);
+  });
+
+  it("shows day and night in live mode only when slow", () => {
+    expect(dayNightShown("local", 1, null)).toBe(true);
+    expect(dayNightShown("local", 64, 1)).toBe(false);
+    expect(dayNightShown("live", 64, 1)).toBe(true);
+    expect(dayNightShown("live", 1, 20)).toBe(false);
+    expect(dayNightShown("live", 1, null)).toBe(false);
   });
 });

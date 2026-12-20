@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { liveServerPolicy, liveUrlRefusal } from "../sim/liveServer";
-import { ANTHROPIC_API_ORIGIN, connectSources, metaContentSecurityPolicy, serverOrigins } from "./csp";
+import vercelText from "../../vercel.json?raw";
+import {
+  ANTHROPIC_API_ORIGIN,
+  connectSources,
+  headerContentSecurityPolicy,
+  headerPolicyDrift,
+  metaContentSecurityPolicy,
+  OFFICIAL_SERVER_URL,
+  serverOrigins,
+  vercelHeaderPolicies,
+} from "./csp";
 
 describe("content security policy", () => {
   it("allows only self and the Anthropic API when no server is configured", () => {
@@ -45,5 +55,34 @@ describe("live server policy", () => {
     expect(prod.available).toBe(false);
     expect(liveServerPolicy({ production: true, serverUrl: "   " }).available).toBe(false);
     expect(liveUrlRefusal(prod, "https://civ.example.org")).toMatch(/no live server/);
+  });
+});
+
+describe("header content security policy", () => {
+  const vercelConfig: unknown = JSON.parse(vercelText);
+
+  it("names only the configured server, its wss origin and the Anthropic API", () => {
+    const header = headerContentSecurityPolicy("https://civ.example.org");
+    expect(header).toContain(`connect-src 'self' ${ANTHROPIC_API_ORIGIN} https://civ.example.org wss://civ.example.org;`);
+    expect(header).toMatch(/frame-ancestors 'none'$/);
+    expect(header).not.toMatch(/connect-src[^;]* https: /);
+    expect(header).not.toMatch(/ wss:[ ;]/);
+  });
+
+  it("falls back to the official server when the build has none", () => {
+    expect(headerContentSecurityPolicy(undefined)).toBe(headerContentSecurityPolicy(OFFICIAL_SERVER_URL));
+    expect(headerContentSecurityPolicy(" ")).toContain("wss://civ-server-production.up.railway.app");
+  });
+
+  it("matches the header shipped in vercel.json for the official server", () => {
+    expect(vercelHeaderPolicies(vercelConfig)).toEqual([headerContentSecurityPolicy(OFFICIAL_SERVER_URL)]);
+    expect(headerPolicyDrift(vercelConfig, OFFICIAL_SERVER_URL)).toBeNull();
+    expect(headerPolicyDrift(vercelConfig, undefined)).toBeNull();
+  });
+
+  it("stops the build when the server moves but vercel.json does not", () => {
+    expect(headerPolicyDrift(vercelConfig, "https://civ.example.org")).toMatch(/does not match VITE_CIV_SERVER_URL/);
+    expect(headerPolicyDrift({ headers: [] }, OFFICIAL_SERVER_URL)).toMatch(/no Content-Security-Policy header/);
+    expect(headerPolicyDrift(null, OFFICIAL_SERVER_URL)).toMatch(/no Content-Security-Policy header/);
   });
 });

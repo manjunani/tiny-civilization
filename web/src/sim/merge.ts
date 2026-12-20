@@ -1,4 +1,5 @@
 import { mergeContact } from "../story/contact";
+import { mergeColdFrames } from "./coldLists";
 import type { CivEvent, Frame, TileChange } from "./types";
 
 export const EVENT_LOG_CAP = 1000;
@@ -52,6 +53,7 @@ export function mergeFrames(older: Frame, newer: Frame): Frame {
     events: mergeEvents(older.events, newer.events, EVENT_LOG_CAP),
     tile_changes: mergeTileChanges(older.tile_changes, newer.tile_changes),
     contact: older.contact || newer.contact ? mergeContact(older.contact ?? [], newer.contact ?? []) : undefined,
+    ...mergeColdFrames(older, newer),
   };
 }
 
@@ -68,11 +70,31 @@ export function appendToEventLog(log: readonly CivEvent[], incoming: readonly Ci
 
 export const WITHDRAWN_WORDS = "(words withdrawn)";
 const SPOKEN_KINDS: ReadonlySet<CivEvent["kind"]> = new Set(["AgentSaid", "Enlightenment"]);
+const QUOTING_KINDS: ReadonlySet<CivEvent["kind"]> = new Set([
+  "DiaryFound",
+  "Reading",
+  "NetCeremony",
+  "DoctrineRetold",
+  "AgentsTalked",
+  "InstitutionFounded",
+]);
+const QUOTED = /"[^"]*"|“[^”]*”/g;
 
 function withdrawText(text: string): string {
   if (text.endsWith(WITHDRAWN_WORDS)) return text;
   const split = text.indexOf(": ");
   return split < 0 ? WITHDRAWN_WORDS : text.slice(0, split + 2) + WITHDRAWN_WORDS;
+}
+
+export function withdrawQuotes(text: string): string {
+  return text.replace(QUOTED, `"${WITHDRAWN_WORDS}"`);
+}
+
+function withdrawnEvent(event: CivEvent, departed: ReadonlySet<number>): string {
+  const speaker = event.citizens[0];
+  if (SPOKEN_KINDS.has(event.kind)) return speaker !== undefined && departed.has(speaker) ? withdrawText(event.text) : event.text;
+  if (QUOTING_KINDS.has(event.kind) && event.citizens.some((id) => departed.has(id))) return withdrawQuotes(event.text);
+  return event.text;
 }
 
 export function withdrawDepartedWords(log: readonly CivEvent[], fresh: readonly CivEvent[]): CivEvent[] {
@@ -84,9 +106,7 @@ export function withdrawDepartedWords(log: readonly CivEvent[], fresh: readonly 
   if (departed.size === 0) return log as CivEvent[];
   let changed = false;
   const next = log.map((event) => {
-    const speaker = event.citizens[0];
-    if (!SPOKEN_KINDS.has(event.kind) || speaker === undefined || !departed.has(speaker)) return event;
-    const text = withdrawText(event.text);
+    const text = withdrawnEvent(event, departed);
     if (text === event.text) return event;
     changed = true;
     return { ...event, text };

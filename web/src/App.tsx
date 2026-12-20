@@ -5,6 +5,13 @@ import { ScaleSwitcher } from "./cosmos/hud/ScaleSwitcher";
 import { CosmosStage } from "./cosmos/stage/CosmosStage";
 import { inEons } from "./cosmos/store";
 import { AgentRoster } from "./hud/AgentRoster";
+import { HudHiddenHint } from "./hud/HudHiddenHint";
+import { HudSection } from "./hud/HudSection";
+import { PresenceTheatre } from "./hud/PresenceTheatre";
+import { RecapCard } from "./hud/RecapCard";
+import { SagaLiveDock } from "./saga/ui/NetCeremonyDock";
+import { SubtitleStrip } from "./hud/SubtitleStrip";
+import { startGuide } from "./hud/TitleScreen";
 import { Banner } from "./hud/Banner";
 import { BottomBar } from "./hud/BottomBar";
 import { Drawer } from "./hud/Drawer";
@@ -19,9 +26,12 @@ import { TopLeft, TopRight } from "./hud/TopCorners";
 import { lab } from "./lab/labController";
 import { LabWorkspace } from "./lab/LabWorkspace";
 import { MapView } from "./map/MapView";
-import { mapApi } from "./map/mapApi";
+import { NEAR_TILE_PX } from "./map/geo";
+import { lastManualMove, mapApi } from "./map/mapApi";
 import { sim } from "./sim/controller";
 import { startDirector } from "./sim/director";
+import { parseLaunchSearch } from "./sim/deepLink";
+import { LIVE_SERVER } from "./sim/liveServer";
 import { parseReplayFragment } from "./sim/replay";
 import { speedForKey } from "./sim/time";
 import { useCivStore } from "./store";
@@ -31,11 +41,23 @@ import { FatalError, LoadingVeil } from "./ui/MapOverlays";
 import { OriginHud } from "./origin/hud/OriginHud";
 import { originSpeedForKey } from "./origin/slice";
 import { EscapeMoment } from "./ui/Moments";
+import { EndingHost } from "./saga/ui/EndingHost";
+import { ScenarioBrief } from "./saga/ui/ScenarioBrief";
 import { NewWorldDialog } from "./ui/NewWorldDialog";
+import { PanelBoundary, PanelLoading } from "./ui/PanelBoundary";
+import { importWithRetry } from "./ui/importWithRetry";
+import { NewVersionPrompt } from "./ui/NewVersionPrompt";
+import { useDirectorStore } from "./director/directorStore";
+import { StageHost } from "./studio/StageHost";
+import { useToyboxStore } from "./toybox/toyboxStore";
 
 const KEY_PAN_PX = 72;
-const TabletopView = lazy(() => import("./tabletop/TabletopView"));
-const StoryWorkspace = lazy(() => import("./story/ui/StoryWorkspace").then((module) => ({ default: module.StoryWorkspace })));
+const AUTO_FRAME_QUIET_MS = 8000;
+const SETTLEMENT_TILE_PX = NEAR_TILE_PX + 2;
+const TabletopView = lazy(() => importWithRetry(() => import("./tabletop/TabletopView")));
+const StoryWorkspace = lazy(() => importWithRetry(() => import("./story/ui/StoryWorkspace")).then((module) => ({ default: module.StoryWorkspace })));
+const ExhibitViewer = lazy(() => importWithRetry(() => import("./toybox/ExhibitViewer")));
+const closeStory = () => useCivStore.getState().setStoryOpen(false);
 
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -63,6 +85,11 @@ function handleEscape(): void {
     handleOriginEscape();
     return;
   }
+  const director = useDirectorStore.getState();
+  if (director.overlay !== "off") {
+    director.setOverlay("off");
+    return;
+  }
   if (state.tool) state.setTool(null);
   else if (state.hudPanel) state.setHudPanel(null);
   else if (state.logOpen) state.setLogOpen(false);
@@ -78,13 +105,25 @@ function useKeyboardShortcuts(): void {
       if (isTypingTarget(event.target)) return;
       if (isDialogOpen()) return;
       const state = useCivStore.getState();
-      if (state.labOpen || state.storyOpen || state.escapeMoment) return;
+      if (state.storyOpen) {
+        if (event.key === "Escape") {
+          closeStory();
+          event.preventDefault();
+        }
+        return;
+      }
+      if (state.labOpen || state.escapeMoment) return;
       if (event.key === "Escape") {
         handleEscape();
         return;
       }
       if (state.titleOpen || state.tabletopOpen) return;
       const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+      if (key === "h") {
+        state.setHudHidden(!state.hudHidden);
+        event.preventDefault();
+        return;
+      }
       switch (key) {
         case "ArrowLeft":
         case "a":
@@ -165,13 +204,33 @@ function useBoot(): void {
       useCivStore.getState().pushNotice(error instanceof Error ? error.message : String(error));
     }
     const stopDirector = startDirector();
+    let stopToybox: (() => void) | null = null;
+    let disposed = false;
+    importWithRetry(() => import("./toybox/runtime"))
+      .then((module) => {
+        if (!disposed) stopToybox = module.startToybox();
+      })
+      .catch((error: unknown) => {
+        useCivStore.getState().pushNotice(`Badges and the reel buffer could not start: ${error instanceof Error ? error.message : String(error)}`, "calm");
+      });
+    const launch = parseLaunchSearch(window.location.search);
     if (replay) {
       sim.startReplay(replay);
+    } else if (launch.live && LIVE_SERVER.available) {
+      useCivStore.getState().setPendingCitizen(launch.citizen);
+      sim.startLive(LIVE_SERVER.defaultUrl);
+    } else if (launch.world) {
+      sim.startLocal(launch.world.seed, launch.world.settings);
+      sim.play();
+      startGuide();
     } else {
+      if (launch.live) useCivStore.getState().pushNotice("This build has no live server, so the link opens a world of your own.", "calm");
       useCivStore.getState().setTitleOpen(true);
       sim.startLocal();
     }
     return () => {
+      disposed = true;
+      stopToybox?.();
       stopDirector();
       sim.dispose();
       lab.dispose();
@@ -179,31 +238,55 @@ function useBoot(): void {
   }, []);
 }
 
+function useAutoFrameFirstSettlement(): void {
+  useEffect(
+    () =>
+      useCivStore.subscribe((state, previous) => {
+        if (state.autoFramed || state.frame === previous.frame || !state.frame) return;
+        if (state.titleOpen || state.origin.active || state.frame.settlements.length === 0) return;
+        state.setAutoFramed(true);
+        if (state.following || state.selectedId !== null || performance.now() - lastManualMove() < AUTO_FRAME_QUIET_MS) return;
+        const first = state.frame.settlements.reduce((best, entry) => (entry.population > best.population ? entry : best));
+        state.focusOn(first.x, first.y, true, { x: 0, y: 0 }, SETTLEMENT_TILE_PX);
+      }),
+    [],
+  );
+}
+
 function Hud() {
   const mode = useCivStore((state) => state.mode);
   const hasSelection = useCivStore((state) => state.selectedId !== null || state.selectedSettlement !== null);
   return (
-    <div className="hud" data-drawer={hasSelection}>
+    <div className="hud" data-drawer={hasSelection} data-mode={mode}>
       <TopLeft />
       <div className="top-center">
         <TimePill />
       </div>
       <TopRight />
-      <div className="left-rail">
+      <HudSection section="ladder" label="Ladder" className="left-rail">
         <KardashevBar />
         <Ladder />
-      </div>
+        <ScenarioBrief />
+      </HudSection>
       <ScaleSwitcher />
-      {mode === "live" && !hasSelection && <AgentRoster />}
+      {mode === "live" && !hasSelection && (
+        <HudSection section="roster" label="Agents" className="roster-dock">
+          <AgentRoster />
+        </HudSection>
+      )}
       <Drawer />
       <Banner />
+      <PresenceTheatre />
+      <RecapCard />
+      <SagaLiveDock />
       <div className="bottom-stack">
         <Toasts />
       </div>
+      <SubtitleStrip />
       <BottomBar />
-      <div className="minimap-dock">
+      <HudSection section="minimap" label="Map" className="minimap-dock">
         <Minimap />
-      </div>
+      </HudSection>
       <GuideCoach />
       <LogSheet />
       <GeneOverlayDriver />
@@ -214,12 +297,18 @@ function Hud() {
 export function App() {
   useKeyboardShortcuts();
   useBoot();
+  useAutoFrameFirstSettlement();
   const escaping = useCivStore((state) => state.escapeMoment !== null);
   const labOpen = useCivStore((state) => state.labOpen);
   const storyOpen = useCivStore((state) => state.storyOpen);
   const titleOpen = useCivStore((state) => state.titleOpen);
   const originActive = useCivStore((state) => state.origin.active);
   const tabletopOpen = useCivStore((state) => state.tabletopOpen);
+  const hudHidden = useCivStore((state) => state.hudHidden);
+  const broadcasting = useDirectorStore((state) => state.overlay !== "off");
+  const exhibitOpen = useToyboxStore((state) => state.exhibit !== null);
+  const hudAllowed = !labOpen && !storyOpen && !titleOpen && !tabletopOpen;
+  const normalHud = hudAllowed && !hudHidden && (originActive || !broadcasting);
   return (
     <>
       <div className="app" inert={escaping}>
@@ -229,15 +318,24 @@ export function App() {
           <LoadingVeil />
           <FatalError />
         </main>
-        {!labOpen && !storyOpen && !titleOpen && !tabletopOpen && (originActive ? <OriginHud /> : <Hud />)}
+        {normalHud && (originActive ? <OriginHud /> : <Hud />)}
+        <StageHost visible={hudAllowed && (!hudHidden || broadcasting)} />
+        {hudAllowed && hudHidden && !broadcasting && <HudHiddenHint />}
         <LabWorkspace />
-        {storyOpen && !originActive && (
-          <Suspense fallback={<div className="tabletop-loading">Opening the story…</div>}>
-            <StoryWorkspace />
-          </Suspense>
+        {storyOpen && (
+          <PanelBoundary title="Story & Analysis" onClose={closeStory}>
+            <Suspense fallback={<PanelLoading title="Story & Analysis" onClose={closeStory} />}>
+              <StoryWorkspace />
+            </Suspense>
+          </PanelBoundary>
         )}
         <TitleScreen />
         <NewWorldDialog />
+        {exhibitOpen && (
+          <Suspense fallback={<div className="tabletop-loading">Opening the exhibit…</div>}>
+            <ExhibitViewer />
+          </Suspense>
+        )}
         {tabletopOpen && (
           <Suspense fallback={<div className="tabletop-loading">Setting the table…</div>}>
             <TabletopView />
@@ -245,6 +343,8 @@ export function App() {
         )}
       </div>
       <EscapeMoment />
+      <EndingHost />
+      <NewVersionPrompt />
     </>
   );
 }

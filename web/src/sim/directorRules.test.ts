@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bannerReaction, shouldRestore } from "./directorRules";
+import { bannerReaction, shouldRestore, slowMotionReaction, slowMotionTrigger } from "./directorRules";
 
 const base = { mode: "local" as const, playing: true, speed: 256, following: false, now: 60_000, lastManualMoveAt: 0 };
 
@@ -42,5 +42,33 @@ describe("director restore", () => {
   it("does nothing when paused or with nothing to restore", () => {
     expect(shouldRestore({ ...slowed, playing: false })).toBe(false);
     expect(shouldRestore({ ...slowed, restoreTo: null })).toBe(false);
+  });
+});
+
+describe("slow motion on deaths and discoveries", () => {
+  const context = { mode: "local" as const, playing: true, speed: 64, enabled: true, skipping: false, now: 100_000, lastSlowAt: 0 };
+  const weigh = (event: { kind: string; drama?: number }) => event.drama ?? (event.kind === "Escape" ? 10 : 2);
+
+  it("triggers on a death, a discovery or a high-drama kind", () => {
+    expect(slowMotionTrigger([{ kind: "Death" }], weigh)).toBe(true);
+    expect(slowMotionTrigger([{ kind: "Discovery" }], weigh)).toBe(true);
+    expect(slowMotionTrigger([{ kind: "Escape" }], weigh)).toBe(true);
+    expect(slowMotionTrigger([{ kind: "Birth" }, { kind: "Season" }], weigh)).toBe(false);
+    expect(slowMotionTrigger([{ kind: "FamineDilemma", drama: 8 }], weigh)).toBe(true);
+  });
+
+  it("slows a fast local world to Live", () => {
+    expect(slowMotionReaction(context, true)).toBe(1);
+    expect(slowMotionReaction({ ...context, speed: 16 }, true)).toBe(1);
+  });
+
+  it("stays out of the way when off, skipping, slow, paused, live or cooling down", () => {
+    expect(slowMotionReaction(context, false)).toBeNull();
+    expect(slowMotionReaction({ ...context, enabled: false }, true)).toBeNull();
+    expect(slowMotionReaction({ ...context, skipping: true }, true)).toBeNull();
+    expect(slowMotionReaction({ ...context, speed: 4 }, true)).toBeNull();
+    expect(slowMotionReaction({ ...context, playing: false }, true)).toBeNull();
+    expect(slowMotionReaction({ ...context, mode: "live" }, true)).toBeNull();
+    expect(slowMotionReaction({ ...context, lastSlowAt: 90_000 }, true)).toBeNull();
   });
 });

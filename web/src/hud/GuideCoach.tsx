@@ -3,21 +3,28 @@ import { populationCenter } from "../map/geo";
 import { mapApi } from "../map/mapApi";
 import { ESCAPE_RUNGS } from "../sim/scenarios";
 import { useCivStore, type GuideStep } from "../store";
+import { COACH_MARKS, coachText, nextCoachMark, type CoachMark } from "./coachMarks";
 import { coachPlacement } from "./coachPlacement";
 
 const ORIGIN_MS = 2600;
 const READ_MS = 9000;
 
-const NEXT: Record<GuideStep, GuideStep | null> = { origin: "click", click: "ladder", ladder: "speed", speed: null };
-
 export function nextGuideStep(step: GuideStep): GuideStep | null {
-  return NEXT[step];
+  return nextCoachMark(step, new Set(useCivStore.getState().coachDone));
 }
 
 function advance(step: GuideStep): void {
-  const next = nextGuideStep(step);
+  const state = useCivStore.getState();
+  if (step !== "origin") state.dismissCoach(step);
+  const next = nextCoachMark(step, new Set<CoachMark>(useCivStore.getState().coachDone));
   if (next) useCivStore.getState().setGuideStep(next);
   else useCivStore.getState().finishGuide();
+}
+
+function skipTour(): void {
+  const state = useCivStore.getState();
+  for (const mark of COACH_MARKS) state.dismissCoach(mark);
+  state.finishGuide();
 }
 
 const PILL_CLEARANCE_PX = 10;
@@ -68,7 +75,7 @@ export function GuideCoach() {
   const step = useCivStore((state) => state.guideStep);
   const selectedId = useCivStore((state) => state.selectedId);
   const rung = useCivStore((state) => state.frame?.stats.escape_rung ?? 0);
-  const blocked = useCivStore((state) => state.titleOpen || state.labOpen || state.storyOpen);
+  const blocked = useCivStore((state) => state.titleOpen || state.labOpen || state.storyOpen || state.hudHidden);
   const anchored = useAnchoredCoach(ref, step, blocked);
 
   useEffect(() => {
@@ -89,27 +96,26 @@ export function GuideCoach() {
   }, [step]);
 
   if (!step || blocked) return null;
-  const next = ESCAPE_RUNGS.find((entry) => entry.rung === rung + 1);
-  const text =
-    step === "origin"
-      ? "This is where they begin."
-      : step === "click"
-        ? "Click anyone to see their life."
-        : step === "ladder"
-          ? `This ladder is their way out.${next ? ` Next: ${next.name}. ${next.need}` : ""}`
-          : "Time moves at your pace. Try Years or Ages to watch eras pass.";
+  const next = ESCAPE_RUNGS.find((entry) => entry.rung === rung + 1) ?? null;
+  const text = coachText(step, next);
+  const index = step === "origin" ? null : COACH_MARKS.indexOf(step) + 1;
 
   return (
     <div ref={ref} className={`coach coach--${step} ${anchored ? "coach--anchored is-placing" : ""}`} role="status" aria-live="polite">
+      {index !== null && (
+        <span className="coach__count mono" aria-label={`Tip ${index} of ${COACH_MARKS.length}`}>
+          {index}/{COACH_MARKS.length}
+        </span>
+      )}
       <p className="coach__text">{text}</p>
       <div className="coach__actions">
-        {step !== "origin" && step !== "click" && (
+        {step !== "origin" && (
           <button type="button" className="hud-btn hud-btn--small" onClick={() => advance(step)}>
-            {nextGuideStep(step) ? "Next" : "Done"}
+            {nextGuideStep(step) ? "Next" : "Got it"}
           </button>
         )}
-        <button type="button" className="hud-btn hud-btn--small hud-btn--quiet" onClick={() => useCivStore.getState().finishGuide()}>
-          Skip tour
+        <button type="button" className="hud-btn hud-btn--small hud-btn--quiet" onClick={skipTour}>
+          Skip tips
         </button>
       </div>
     </div>

@@ -1,5 +1,6 @@
 import { useMemo } from "react";
-import { OCCUPATION_COLORS, hexColor } from "../map/palette";
+import { BUILDING_STYLES, CARAVAN_COLOR, CRADLE_COLOR, DROUGHT_COLOR, FIRE_COLOR, FLOOD_COLOR, HERD_COLOR, OCCUPATION_COLORS, PILGRIM_COLOR, ROAD_COLOR, SICK_COLOR, hexColor } from "../map/palette";
+import "../realm/realm.css";
 import { OCCUPATIONS } from "../sim/types";
 import { useCivStore, type HistorySample, type HudPanel } from "../store";
 import { GeneOverlayControl } from "../story/ui/GeneOverlay";
@@ -10,8 +11,7 @@ import { Icon, type IconName } from "../ui/Icon";
 import { InfluenceToolbar } from "../ui/InfluenceToolbar";
 import { NetPanel } from "../ui/NetPanel";
 import { Sparkline } from "../ui/Sparkline";
-
-const NET_CONTACT_RUNG = 4;
+import { PanelHost } from "../studio/PanelHost";
 
 function ChipButton({
   icon,
@@ -133,6 +133,20 @@ function NetPopover() {
   );
 }
 
+const REALM_LEGEND: readonly { label: string; color: number; shape?: "road" | "round" }[] = [
+  { label: "Temple", color: BUILDING_STYLES.Temple.roof },
+  { label: "Market", color: BUILDING_STYLES.Market.roof },
+  { label: "Worn road", color: ROAD_COLOR, shape: "road" },
+  { label: "Caravan", color: CARAVAN_COLOR, shape: "round" },
+  { label: "Pilgrims", color: PILGRIM_COLOR, shape: "round" },
+  { label: "Herd", color: HERD_COLOR, shape: "round" },
+  { label: "Sick", color: SICK_COLOR, shape: "round" },
+  { label: "Drought", color: DROUGHT_COLOR },
+  { label: "Flood", color: FLOOD_COLOR },
+  { label: "Wildfire", color: FIRE_COLOR },
+  { label: "Far people", color: CRADLE_COLOR, shape: "round" },
+];
+
 export function LegendPanel() {
   return (
     <div className="legend-panel glass" role="dialog" aria-label="Legend">
@@ -168,6 +182,15 @@ export function LegendPanel() {
           Not yet explored
         </li>
       </ul>
+      <h3 className="hud-overline">Realm</h3>
+      <ul className="legend-panel__items">
+        {REALM_LEGEND.map((entry) => (
+          <li key={entry.label}>
+            <span className={`legend-glyph ${entry.shape ? `legend-glyph--${entry.shape}` : ""}`} style={{ background: hexColor(entry.color) }} />
+            {entry.label}
+          </li>
+        ))}
+      </ul>
       <GeneOverlayControl />
     </div>
   );
@@ -196,7 +219,6 @@ export function BottomBar() {
   const tool = useCivStore((state) => state.tool);
   const logOpen = useCivStore((state) => state.logOpen);
   const boxSpoke = useBoxHasSpoken();
-  const showNet = useCivStore((state) => (state.frame?.net_questions.length ?? 0) > 0 || (state.frame?.stats.escape_rung ?? 0) >= NET_CONTACT_RUNG);
   const powers = mode === "local" && worldMode === "Directive";
   const value = (n: number | undefined) => (n === undefined ? "–" : formatInteger(n));
 
@@ -217,6 +239,7 @@ export function BottomBar() {
         {panel === "net" && <NetPopover />}
         {panel === "legend" && <LegendPanel />}
         {panel === "signal" && boxSpoke && <SignalPopover />}
+        <PanelHost />
         {tool && (
           <div className="tool-hint glass" role="status">
             Click the map to use the tool. <kbd>Esc</kbd> cancels.
@@ -224,16 +247,24 @@ export function BottomBar() {
         )}
         <div className="hud-tools glass" role="toolbar" aria-label="Tools">
           {powers && <ToolButton icon="wand" label="Powers" panel="powers" disabled={!ready} />}
-          {showNet && <ToolButton icon="globe" label="The Net" panel="net" />}
+          <ToolButton icon="globe" label="The Net" panel="net" />
           {boxSpoke && <ToolButton icon="bolt" label="Signal" panel="signal" />}
+          <ToolButton icon="live" label="Studio" panel="studio" />
+          <ToolButton icon="people" label="Lives" panel="lives" />
+          <ToolButton icon="flag" label="Memorial" panel="memorial" />
+          <ToolButton icon="star" label="Toybox" panel="toybox" />
           <ToolButton icon="layers" label="Legend" panel="legend" />
           <button type="button" className="hud-tool" aria-expanded={logOpen} onClick={() => useCivStore.getState().setLogOpen(!logOpen)} title="Event log (L)">
             <Icon name="list" size={16} />
             <span>Log</span>
           </button>
-          <button type="button" className="hud-tool" disabled={!ready && mode === "local"} onClick={() => useCivStore.getState().setStoryOpen(true)} title="Story & Analysis: decisions, genes, charts and the AI historian">
+          <button type="button" className="hud-tool" disabled={!ready && mode === "local"} onClick={() => useCivStore.getState().setStoryOpen(true)} title="Story & Analysis: chronicle, decisions, genes, charts and the AI historian">
             <Icon name="list" size={16} />
             <span>Story</span>
+          </button>
+          <button type="button" className="hud-tool hud-tool--hide" onClick={() => useCivStore.getState().setHudHidden(true)} title="Hide all controls (H)">
+            <Icon name="fit" size={16} />
+            <span>Hide</span>
           </button>
           {mode === "local" && (
             <button type="button" className="hud-tool" disabled={!ready} onClick={() => useCivStore.getState().setLabOpen(true)} title="Seed tournament and fork-and-compare">

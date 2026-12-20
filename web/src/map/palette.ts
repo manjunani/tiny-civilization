@@ -38,6 +38,11 @@ export const OCCUPATION_COLORS: Record<Occupation, number> = {
   Leader: 0xffffff,
   Child: 0xf9a8d4,
   Elder: 0xd4d4d8,
+  Translator: 0x2dd4bf,
+  Priest: 0xfef3c7,
+  Merchant: 0x34d399,
+  Bard: 0xf472b6,
+  Herder: 0x84cc16,
 };
 
 export const FALLBACK_CITIZEN_COLOR = 0xe5e5e5;
@@ -63,6 +68,10 @@ export const BUILDING_STYLES: Record<BuildingKind, BuildingStyle> = {
   Generator: { fill: 0x9ca3af, roof: 0xf59e0b, size: 7 },
   Tower: { fill: 0xd6d3d1, roof: 0x2563eb, size: 5 },
   Machine: { fill: 0x334155, roof: 0x60a5fa, size: 7 },
+  Wonder: { fill: 0xe7dcc4, roof: 0xc08a2c, size: 9 },
+  Temple: { fill: 0xf3ead7, roof: 0x7c5cbf, size: 7 },
+  Market: { fill: 0xd6b37a, roof: 0x15803d, size: 7 },
+  Institution: { fill: 0xece4d2, roof: 0x2563eb, size: 8 },
 };
 
 export interface EraSkin {
@@ -79,6 +88,19 @@ export const ERA_SKINS: Record<Era, EraSkin> = {
   Industrial: { wall: 0xa0523d, roof: 0x4b5563, round: false },
   Information: { wall: 0xdbe7f3, roof: 0x3b82f6, round: false },
 };
+
+export const ROAD_COLOR = 0x6b5434;
+export const CARAVAN_COLOR = 0xc08a2c;
+export const PILGRIM_COLOR = 0xf8fafc;
+export const SICK_COLOR = 0x84cc16;
+export const FLOOD_COLOR = 0x38bdf8;
+export const FIRE_COLOR = 0xf97316;
+export const QUAKE_COLOR = 0x78350f;
+export const DROUGHT_COLOR = 0xd97706;
+export const HERD_COLOR = 0xe7e5e4;
+export const CRADLE_COLOR = 0xfbbf24;
+export const WAR_COLOR = 0xdc2626;
+export const ALLY_COLOR = 0x3b82f6;
 
 export const RELATION_HOSTILE = 0xef4444;
 export const RELATION_FRIENDLY = 0x22c55e;

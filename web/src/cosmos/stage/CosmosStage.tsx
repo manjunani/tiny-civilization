@@ -8,9 +8,10 @@ import { isHostedView, type HostedView } from "../scale";
 import type { CosmosSceneHost } from "../scene/host";
 import { useCosmosStore } from "../store";
 import "../cosmos.css";
+import { importWithRetry } from "../../ui/importWithRetry";
 
-const UniverseTimeline = lazy(() => import("../views/UniverseTimeline"));
-const MultiverseGrid = lazy(() => import("../views/MultiverseGrid"));
+const UniverseTimeline = lazy(() => importWithRetry(() => import("../views/UniverseTimeline")));
+const MultiverseGrid = lazy(() => importWithRetry(() => import("../views/MultiverseGrid")));
 
 function hostedNow(): HostedView | null {
   const civ = useCivStore.getState();
@@ -53,7 +54,7 @@ export function CosmosStage() {
     const element = hostRef.current;
     if (!element || hosted === null || sceneRef.current) return;
     let cancelled = false;
-    import("../scene/host")
+    importWithRetry(() => import("../scene/host"))
       .then(({ CosmosSceneHost }) => CosmosSceneHost.create(element))
       .then((created) => {
         if (cancelled) {

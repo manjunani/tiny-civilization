@@ -4,7 +4,7 @@ import { CELL_PX, OriginLayer } from "../origin/map/originLayer";
 import { ORIGIN_SEASON_TICKS, ORIGIN_TILES_X, ORIGIN_TILES_Y } from "../origin/types";
 import { sim, TICKS_PER_YEAR } from "../sim/controller";
 import { createEffectLimiter, effectAllowedAtSpeed, spokenText, tierEvents } from "../sim/eventTiers";
-import { dayNightVisible, nightAlpha } from "../sim/time";
+import { dayNightShown, nextTickRate, skyTint, type TickRateSample } from "../sim/time";
 import type { ActiveDirective, CitizenDetail, Era, Frame, GridPoint, TerrainView } from "../sim/types";
 import { useCivStore, type Camera, type InfluenceTool } from "../store";
 import { createSpriteAtlas, type SpriteAtlas } from "./atlas";
@@ -33,12 +33,20 @@ import {
   type ScreenRect,
   type ViewSize,
 } from "./geo";
+import { applyPinch, pickRadiusFor, pinchStep, type ScreenPoint } from "./gesture";
 import { LabelLayer } from "./labels";
+import { LoreLayer } from "./loreLayer";
+import { RealmLayer } from "./realmLayer";
+import { SagaLayer } from "./sagaLayer";
+import { leaderIds } from "./labelTiers";
 import { markManualMove, registerMapControls, releaseMapControls, type MapControls } from "./mapApi";
 import { daysPerYear, maskStep, originYearPhase, phaseOfStep, seasonMask, yearPhase } from "./seasons";
 import { SettlementMarkers } from "./settlementMarkers";
 import { BLIGHT_COLOR, BUILDING_OUTLINE, DEEP_OCEAN, ERA_FOCUS_MS, MAP_BACKGROUND, PATH_COLOR, TARGET_COLOR, TILE_PX } from "./palette";
-import { TerrainPainter } from "./terrainPainter";
+import { TerrainPainter, type MapPainter } from "./terrainPainter";
+import { CoastLayer } from "./coastLayer";
+import { assetsMatchTerrain, loadEarthAssets, type EarthAssets } from "./earthAssets";
+import { SmoothPainter } from "./smoothPainter";
 import { alleleTint } from "../story/dna";
 import { useStoryStore } from "../story/storyStore";
 
@@ -122,12 +130,19 @@ export class MapScene {
   private readonly citizens: CitizenLayer;
   private readonly effects: EffectsLayer;
   private readonly labels = new LabelLayer();
+  private readonly lore = new LoreLayer();
+  private readonly saga = new SagaLayer();
+  private readonly realm = new RealmLayer();
+  private hoverSettlement: number | null = null;
   private readonly markers = new SettlementMarkers();
   private readonly origin = new OriginLayer(ORIGIN_TILES_X, ORIGIN_TILES_Y);
   private hoverOrganism = false;
   private readonly limiter = createEffectLimiter();
 
-  private painter: TerrainPainter | null = null;
+  private painter: MapPainter | null = null;
+  private readonly coast = new CoastLayer();
+  private earthAssets: EarthAssets | null = null;
+  private earthAssetsRequested = false;
   private terrain: TerrainView | null = null;
   private chunkTextures: Texture[] = [];
   private winterTextures: Texture[] = [];
@@ -147,6 +162,9 @@ export class MapScene {
   private tween: CameraTween | null = null;
   private inertia: { vx: number; vy: number } | null = null;
   private pointer: PointerState | null = null;
+  private readonly touches = new Map<number, ScreenPoint>();
+  private pinching = false;
+  private lastPointerType = "mouse";
   private hoverTile: { x: number; y: number } | null = null;
   private hoverCitizen: number | null = null;
   private lastBuildingsSignature = "";
@@ -161,6 +179,7 @@ export class MapScene {
   private ambient = false;
   private lastRenderAt = 0;
   private reducedMotion = false;
+  private tickRate: TickRateSample | null = null;
   private readonly motionQuery: MediaQueryList | null;
   private unsubscribe: (() => void) | null = null;
   private unsubscribeStory: (() => void) | null = null;
@@ -179,10 +198,15 @@ export class MapScene {
       this.terrainLayer,
       this.winterLayer,
       this.riverLayer,
+      this.coast.world,
+      this.realm.under,
       this.origin.world,
       this.relationLayer,
       this.tradeLayer,
       this.buildingLayer,
+      this.lore.world,
+      this.saga.world,
+      this.realm.world,
       this.relayLayer,
       this.directiveLayer,
       this.pathLayer,
@@ -190,8 +214,8 @@ export class MapScene {
       this.effects.world,
       this.overlayLayer,
     );
-    this.overlay.addChild(this.nightLayer, this.markers.screen, this.labels.screen, this.citizens.screen, this.effects.screen);
-    this.nightLayer.rect(0, 0, 1, 1).fill(0x0a1230);
+    this.overlay.addChild(this.nightLayer, this.markers.screen, this.saga.screen, this.labels.screen, this.citizens.screen, this.effects.screen);
+    this.nightLayer.rect(0, 0, 1, 1).fill(0xffffff);
     this.nightLayer.visible = false;
     this.motionQuery = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
     this.reducedMotion = this.motionQuery?.matches ?? false;
@@ -218,6 +242,18 @@ export class MapScene {
         if (id === null) return null;
         const position = this.citizens.positionOf(id, performance.now());
         return position ? this.screenPointOfWorld(position.x, position.y) : null;
+      },
+      citizenScreenPoint: (id) => {
+        const position = this.citizens.positionOf(id, performance.now());
+        return position ? this.screenPointOfWorld(position.x, position.y) : null;
+      },
+      captureFrame: (draw) => this.captureFrame(draw),
+      centerTile: () => {
+        if (!this.painter) return null;
+        const { width, height } = this.viewSize();
+        const tile = this.screenToTile(width / 2, height / 2);
+        const columns = this.painter.width;
+        return { x: this.wraps ? wrapValue(tile.x, columns) : tile.x, y: tile.y };
       },
     };
     registerMapControls(this.controls);
@@ -263,8 +299,12 @@ export class MapScene {
     this.citizens.destroy();
     this.effects.destroy();
     this.labels.destroy();
+    this.lore.destroy();
+    this.saga.destroy();
+    this.realm.destroy();
     this.markers.destroy();
     this.origin.destroy();
+    this.coast.destroy();
     this.world.destroy({ children: true });
     this.overlay.destroy({ children: true });
     this.app.destroy({ removeView: true }, { children: true, texture: false, textureSource: false });
@@ -290,7 +330,7 @@ export class MapScene {
     this.rafId = 0;
     if (this.destroyed || useCivStore.getState().tabletopOpen) return;
     const interactive = this.stepCamera(now);
-    const animating = this.ambient || this.citizens.interpolating(now);
+    const animating = this.ambient || this.citizens.interpolating(now) || this.realm.animating(now);
     if (!this.dirty && !interactive && !animating) return;
     if (!this.dirty && !interactive && now - this.lastRenderAt < IDLE_FRAME_MS - 1) {
       this.wake();
@@ -318,6 +358,7 @@ export class MapScene {
     this.citizens.layout(now, this.camera, tier, state.selectedId, state.citizenNames, this.reducedMotion, view, {
       settledHidden: far ? new Set(settlements.map((settlement) => settlement.id)) : null,
       scaledWrapWidth: scaledWrap,
+      leaders: leaderIds(settlements),
     });
     if (this.hoverCitizen !== null) {
       this.citizens.setHover(this.hoverCitizen, this.nameOf(this.hoverCitizen), now, this.camera, scaledWrap, view.width);
@@ -334,12 +375,25 @@ export class MapScene {
       scaledWrap,
     );
     this.buildingLayer.visible = !far;
+    this.coast.layout(this.camera.zoom, this.tween === null);
+    this.lore.layout(far);
+    this.saga.layout(this.camera, screenRect, tier === "near" && !state.origin.active, scaledWrap);
+    this.realm.layout(now, far, this.camera.zoom, this.reducedMotion);
+    this.lore.drawRivalries(
+      state.frame?.rivalries ?? [],
+      (id) => this.citizens.positionOf(id, now),
+      tier === "near" && !state.origin.active,
+      state.selectedId,
+      this.wraps ? this.worldSize().width : 0,
+    );
     this.markers.layout(this.camera, screenRect, settlements, far && !state.origin.active, state.selectedSettlement, scaledWrap);
     this.labels.layout(this.camera, screenRect, settlements, scaledWrap, this.hudRects(now));
     this.drawPath(state, now);
-    const night = state.frame && state.mode === "local" && dayNightVisible(state.speed) ? nightAlpha(state.frame.tick) : 0;
-    this.nightLayer.visible = night > 0;
-    this.nightLayer.alpha = night;
+    if (state.frame) this.tickRate = nextTickRate(state.mode === "live" ? this.tickRate : null, state.frame.tick, now);
+    const sky = state.frame && dayNightShown(state.mode, state.speed, this.tickRate?.rate ?? null) ? skyTint(state.frame.tick) : null;
+    this.nightLayer.visible = sky !== null && sky.alpha > 0;
+    this.nightLayer.alpha = sky?.alpha ?? 0;
+    if (sky) this.nightLayer.tint = sky.color;
     this.nightLayer.scale.set(view.width, view.height);
     const relayPulse = this.relayBeams > 0 && !this.reducedMotion;
     this.relayLayer.alpha = relayPulse ? 0.7 + 0.3 * Math.sin(now / 420) : 1;
@@ -347,6 +401,15 @@ export class MapScene {
     this.dirty = false;
     this.lastRenderAt = now;
     this.ambient = effectsActive || relayPulse || (state.following && state.selectedId !== null);
+  }
+
+  private captureFrame(draw: (canvas: HTMLCanvasElement) => void): boolean {
+    if (this.destroyed || !this.hasArea()) return false;
+    const state = useCivStore.getState();
+    if (state.labOpen || state.storyOpen || state.tabletopOpen) return false;
+    this.renderNow(performance.now());
+    draw(this.app.canvas);
+    return true;
   }
 
   private hudRectsAt = Number.NEGATIVE_INFINITY;
@@ -398,11 +461,14 @@ export class MapScene {
     const summary = state.frame?.citizens.find((citizen) => citizen.id === id);
     const name = summary?.name ?? state.citizenNames[id];
     if (!summary) return name ?? null;
-    return `${name ?? `Citizen #${id}`} · ${summary.occupation}`;
+    const house = summary.house === undefined ? null : (state.frame?.houses ?? []).find((entry) => entry.id === summary.house);
+    const base = `${name ?? `Citizen #${id}`} · ${summary.occupation}`;
+    return house ? `${base} · ${house.name}` : base;
   }
 
   private attachStore(): void {
     const initial = useCivStore.getState();
+    if (initial.smoothMap) this.requestEarthAssets();
     this.syncOrigin(initial, null);
     if (initial.terrain) this.onTerrain(initial.terrain);
     if (initial.frame) this.onFrame(initial.frame, initial);
@@ -454,7 +520,11 @@ export class MapScene {
     }
     if (state.settleTarget !== previous.settleTarget) this.drawDirectives();
     if (state.focusRequest !== previous.focusRequest && state.focusRequest) {
-      this.focusTile(state.focusRequest.x, state.focusRequest.y, state.focusRequest.smooth, state.focusRequest.offsetX, state.focusRequest.offsetY);
+      this.focusTile(state.focusRequest.x, state.focusRequest.y, state.focusRequest.smooth, state.focusRequest.offsetX, state.focusRequest.offsetY, state.focusRequest.minTilePx);
+    }
+    if (state.smoothMap !== previous.smoothMap) {
+      if (state.smoothMap) this.requestEarthAssets();
+      this.syncPainterMode();
     }
     if (state.relationsOverlay !== previous.relationsOverlay) {
       this.lastRelationsSignature = "";
@@ -468,11 +538,15 @@ export class MapScene {
     }
   }
 
-  private destroyTerrainTextures(): void {
+  private destroyChunkTextures(): void {
     for (const texture of this.chunkTextures) texture.destroy(true);
     this.chunkTextures = [];
     for (const texture of this.winterTextures) texture.destroy(true);
     this.winterTextures = [];
+  }
+
+  private destroyTerrainTextures(): void {
+    this.destroyChunkTextures();
     this.winterLayer.mask = null;
     this.seasonSprite?.destroy();
     this.seasonSprite = null;
@@ -491,6 +565,10 @@ export class MapScene {
     this.citizens.clear();
     this.effects.clear();
     this.labels.clear();
+    this.lore.clear();
+    this.saga.clear();
+    this.realm.clear();
+    this.hoverSettlement = null;
     this.lastBuildingsSignature = "";
     this.lastDirectivesSignature = "";
     this.lastRelationsSignature = "";
@@ -510,29 +588,75 @@ export class MapScene {
     if (!terrain) {
       this.painter = null;
       this.wraps = false;
+      this.coast.setData(null, 0, 0);
       this.requestRender();
       return;
     }
-    const painter = new TerrainPainter(terrain);
-    this.painter = painter;
     this.wraps = terrain.map === "Earth";
-    for (const chunk of painter.chunks) {
-      this.chunkTextures.push(this.addChunkSprite(this.terrainLayer, chunk.canvas, chunk.rect.x, chunk.rect.y));
-      this.winterTextures.push(this.addChunkSprite(this.winterLayer, chunk.winterCanvas, chunk.rect.x, chunk.rect.y));
-    }
+    this.mountPainter(terrain, terrain.tiles);
     this.createSeasonMask(terrain);
-    drawRivers(this.riverLayer, terrain, (x, y) => painter.riverAt(x, y));
+    drawRivers(this.riverLayer, terrain, (x, y) => this.painter?.riverAt(x, y) ?? false);
     this.labels.setGeoLabels(terrain.labels);
     if (terrain.map === "Earth" && !useCivStore.getState().origin.active) this.createVeil(terrain);
     this.fitToView(false);
     this.requestRender();
   }
 
-  private addChunkSprite(layer: Container, canvas: HTMLCanvasElement, tileX: number, tileY: number): Texture {
+  private smoothAssetsFor(terrain: TerrainView): EarthAssets | null {
+    if (!useCivStore.getState().smoothMap || !this.earthAssets) return null;
+    return assetsMatchTerrain(this.earthAssets, terrain) ? this.earthAssets : null;
+  }
+
+  private requestEarthAssets(): void {
+    if (this.earthAssetsRequested) return;
+    this.earthAssetsRequested = true;
+    void loadEarthAssets().then((assets) => {
+      if (this.destroyed || !assets) return;
+      this.earthAssets = assets;
+      this.syncPainterMode();
+    });
+  }
+
+  private syncPainterMode(): void {
+    const terrain = this.terrain;
+    const painter = this.painter;
+    if (!terrain || !painter) return;
+    if (painter.smooth === (this.smoothAssetsFor(terrain) !== null)) return;
+    this.mountPainter(terrain, painter.tileKinds);
+  }
+
+  private createPainter(terrain: TerrainView, tiles: readonly number[], assets: EarthAssets | null): MapPainter {
+    if (assets) {
+      try {
+        return new SmoothPainter(terrain, assets, tiles);
+      } catch (error) {
+        console.warn("Smooth map could not be painted; using classic tiles.", error);
+      }
+    }
+    return new TerrainPainter(terrain, tiles);
+  }
+
+  private mountPainter(terrain: TerrainView, tiles: readonly number[]): void {
+    this.terrainLayer.removeChildren().forEach((child) => child.destroy());
+    this.winterLayer.removeChildren().forEach((child) => child.destroy());
+    this.destroyChunkTextures();
+    const assets = this.smoothAssetsFor(terrain);
+    const painter = this.createPainter(terrain, tiles, assets);
+    this.painter = painter;
+    for (const chunk of painter.chunks) {
+      this.chunkTextures.push(this.addChunkSprite(this.terrainLayer, chunk.canvas, chunk.rect.x, chunk.rect.y, painter.smooth));
+      this.winterTextures.push(this.addChunkSprite(this.winterLayer, chunk.winterCanvas, chunk.rect.x, chunk.rect.y, painter.smooth));
+    }
+    this.riverLayer.visible = !painter.smooth;
+    this.coast.setData(painter.smooth && assets ? assets.vectors : null, terrain.width, terrain.height);
+    this.requestRender();
+  }
+
+  private addChunkSprite(layer: Container, canvas: HTMLCanvasElement, tileX: number, tileY: number, smooth: boolean): Texture {
     const source = new CanvasSource({
       resource: canvas,
       autoGenerateMipmaps: true,
-      magFilter: "nearest",
+      magFilter: smooth ? "linear" : "nearest",
       minFilter: "linear",
       mipmapFilter: "linear",
     });
@@ -605,7 +729,7 @@ export class MapScene {
     const texture = new Texture({ source: new CanvasSource({ resource: canvas, scaleMode: "linear" }) });
     const sprite = new Sprite(texture);
     sprite.scale.set(TILE_PX);
-    this.world.addChildAt(sprite, this.world.getChildIndex(this.riverLayer) + 1);
+    this.world.addChildAt(sprite, this.world.getChildIndex(this.coast.world) + 1);
     this.veilMask = new Uint8Array(terrain.width * terrain.height);
     this.veilCanvas = canvas;
     this.veilImage = image;
@@ -635,7 +759,11 @@ export class MapScene {
     const now = performance.now();
     if (this.painter && frame.tile_changes.length > 0) {
       const touched = this.painter.applyChanges(frame.tile_changes);
-      for (const chunk of touched) this.chunkTextures[this.painter.chunks.indexOf(chunk)]?.source.update();
+      for (const chunk of touched) {
+        const index = this.painter.chunks.indexOf(chunk);
+        this.chunkTextures[index]?.source.update();
+        this.winterTextures[index]?.source.update();
+      }
     }
     const era = eraOf(frame.stats.era);
     const signature = buildingsSignature(frame.buildings, era);
@@ -645,7 +773,10 @@ export class MapScene {
       this.relayBeams = frame.stats.escape_rung >= RELAY_RUNG || frame.stats.technologies.includes("Radio") ? drawRelayBeams(this.relayLayer, frame.buildings) : 0;
       if (this.relayBeams === 0) this.relayLayer.clear();
     }
-    this.citizens.update(frame.citizens, now);
+    this.lore.update(frame);
+    this.saga.update(frame);
+    this.realm.update(frame, now, this.wraps && this.terrain ? this.terrain.width : null);
+    this.citizens.update(frame.citizens, now, frame.houses ?? []);
     this.labels.setSettlements(frame.settlements);
     this.drawRelationsLayer(frame);
     this.drawTrade(frame, era);
@@ -695,7 +826,7 @@ export class MapScene {
       if (event.kind === "AgentLeft" && event.citizens[0] !== undefined) this.effects.dropBubblesFor(event.citizens[0]);
     }
     for (const { event, tier } of tierEvents(state.fresh.events)) {
-      if (event.kind === "AgentSaid" && event.citizens[0] !== undefined) {
+      if ((event.kind === "AgentSaid" || (event.kind === "AgentsTalked" && /: ["“]/.test(event.text))) && event.citizens[0] !== undefined) {
         this.effects.addBubble(event.citizens[0], spokenText(event), now);
       }
       if (!effectAllowedAtSpeed(tier, state.speed, playing)) continue;
@@ -953,9 +1084,10 @@ export class MapScene {
     this.applyCamera({ ...this.camera, x: this.camera.x + dx, y: this.camera.y + dy });
   }
 
-  private focusTile(x: number, y: number, smooth = false, offsetX = 0, offsetY = 0): void {
+  private focusTile(x: number, y: number, smooth = false, offsetX = 0, offsetY = 0, minTilePx: number | null = null): void {
     const { width, height } = this.viewSize();
-    const zoom = Math.max(this.camera.zoom, Math.min(MAX_ZOOM, this.fitZoom * FOCUS_ZOOM_FACTOR));
+    const wanted = Math.max(this.fitZoom * FOCUS_ZOOM_FACTOR, minTilePx === null ? 0 : minTilePx / TILE_PX);
+    const zoom = Math.max(this.camera.zoom, Math.min(MAX_ZOOM, wanted));
     this.moveCamera({ zoom, x: width / 2 + offsetX - tileCenter(x) * zoom, y: height / 2 + offsetY - tileCenter(y) * zoom }, smooth);
   }
 
@@ -1017,7 +1149,7 @@ export class MapScene {
 
   private pickCitizen(screenX: number, screenY: number): number | null {
     const world = this.screenToWorld(screenX, screenY);
-    return this.citizens.pick(world.x, world.y, this.camera.zoom, performance.now(), PICK_RADIUS_SCREEN_PX, this.wraps ? this.worldSize().width : 0);
+    return this.citizens.pick(world.x, world.y, this.camera.zoom, performance.now(), pickRadiusFor(this.lastPointerType, PICK_RADIUS_SCREEN_PX), this.wraps ? this.worldSize().width : 0);
   }
 
   private pickSettlement(screenX: number, screenY: number): number | null {
@@ -1090,12 +1222,57 @@ export class MapScene {
     if (event.button !== 0) return;
     this.tween = null;
     this.inertia = null;
+    this.lastPointerType = event.pointerType || "mouse";
     const point = this.localPoint(event);
-    this.pointer = { id: event.pointerId, startX: point.x, startY: point.y, lastX: point.x, lastY: point.y, lastAt: performance.now(), vx: 0, vy: 0, dragging: false };
     this.app.canvas.setPointerCapture(event.pointerId);
+    if (event.pointerType === "touch") {
+      this.touches.set(event.pointerId, point);
+      if (this.touches.size >= 2) {
+        this.pinching = true;
+        this.pointer = null;
+        markManualMove();
+        if (useCivStore.getState().following) useCivStore.getState().setFollowing(false);
+        return;
+      }
+    }
+    this.pointer = { id: event.pointerId, startX: point.x, startY: point.y, lastX: point.x, lastY: point.y, lastAt: performance.now(), vx: 0, vy: 0, dragging: false };
   };
 
+  private pinchMove(event: PointerEvent): boolean {
+    if (!this.touches.has(event.pointerId)) return false;
+    const point = this.localPoint(event);
+    if (!this.pinching) {
+      this.touches.set(event.pointerId, point);
+      return false;
+    }
+    const ids = Array.from(this.touches.keys()).slice(0, 2);
+    const [idA, idB] = ids as [number, number];
+    const fromA = this.touches.get(idA) as ScreenPoint;
+    const fromB = this.touches.get(idB) as ScreenPoint;
+    this.touches.set(event.pointerId, point);
+    const toA = this.touches.get(idA) as ScreenPoint;
+    const toB = this.touches.get(idB) as ScreenPoint;
+    this.applyCamera(applyPinch(this.camera, pinchStep(fromA, fromB, toA, toB), this.fitZoom, MAX_ZOOM));
+    return true;
+  }
+
+  private releaseTouch(event: PointerEvent): boolean {
+    if (!this.touches.delete(event.pointerId)) return false;
+    if (!this.pinching) return false;
+    if (this.touches.size === 0) {
+      this.pinching = false;
+      return true;
+    }
+    if (this.touches.size === 1) {
+      const [id, point] = Array.from(this.touches.entries())[0] as [number, ScreenPoint];
+      this.pinching = false;
+      this.pointer = { id, startX: point.x, startY: point.y, lastX: point.x, lastY: point.y, lastAt: performance.now(), vx: 0, vy: 0, dragging: true };
+    }
+    return true;
+  }
+
   private readonly onPointerMove = (event: PointerEvent): void => {
+    if (this.pinchMove(event)) return;
     const point = this.localPoint(event);
     const pointer = this.pointer;
     if (pointer && pointer.id === event.pointerId) {
@@ -1141,9 +1318,19 @@ export class MapScene {
       this.updateCursor(state.tool);
       this.requestRender();
     }
+    const hoveredSettlement = hovered === null ? (this.markers.pick(point.x, point.y) ?? this.labels.pickSettlement(point.x, point.y)) : null;
+    if (hoveredSettlement !== this.hoverSettlement) {
+      this.hoverSettlement = hoveredSettlement;
+      this.labels.setHovered(hoveredSettlement);
+      this.requestRender();
+    }
   };
 
   private readonly onPointerUp = (event: PointerEvent): void => {
+    if (this.releaseTouch(event)) {
+      if (this.app.canvas.hasPointerCapture(event.pointerId)) this.app.canvas.releasePointerCapture(event.pointerId);
+      return;
+    }
     const pointer = this.pointer;
     if (!pointer || pointer.id !== event.pointerId) return;
     this.pointer = null;
@@ -1161,7 +1348,9 @@ export class MapScene {
     }
   };
 
-  private readonly onPointerCancel = (): void => {
+  private readonly onPointerCancel = (event: PointerEvent): void => {
+    this.touches.delete(event.pointerId);
+    if (this.touches.size < 2) this.pinching = false;
     this.pointer = null;
     this.updateCursor(useCivStore.getState().tool);
   };
@@ -1173,6 +1362,11 @@ export class MapScene {
     }
     if (this.hoverCitizen !== null) {
       this.hoverCitizen = null;
+      this.requestRender();
+    }
+    if (this.hoverSettlement !== null) {
+      this.hoverSettlement = null;
+      this.labels.setHovered(null);
       this.requestRender();
     }
   };

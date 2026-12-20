@@ -14,6 +14,16 @@ Biomes come from a rule-based climate model in the generator (latitude, elevatio
 coast and hand-drawn desert, monsoon and warm-current masks), so every input is public domain.
 The raw downloads are not part of the repository (`tools/earthgen/data/` is git-ignored).
 
+The smooth map's render assets in `web/public/earth/` are generated offline by
+`tools/earthgen/build_render_assets.py` from the same public-domain sources, on the same grid and seam:
+
+- `earth-vectors.bin`: smoothed and simplified coastlines, lakes and major rivers (Natural Earth 1:50m land,
+  lakes, and rivers and lake centerlines), in simulation tile coordinates.
+- `earth-elevation.bin`: a 1024 x 384 elevation and depth grid (four cells per tile) from NOAA ETOPO1,
+  with land and sea taken from the Natural Earth land polygons.
+
+Both are public domain. They only change how the map is drawn; the simulation never reads them.
+
 ## Web dependencies
 
 Licences read from each package's `package.json` in `web/node_modules` on 2026-12-19. Every package below is

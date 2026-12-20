@@ -20,7 +20,7 @@ export const ORIGIN_SPEEDS = [
   { speed: 2000, name: "Epochs", hint: "About 2,000 ticks a second, 10 frames a second: lineages split" },
 ] as const;
 
-export const DEFAULT_ORIGIN_SPEED = 256;
+export const DEFAULT_ORIGIN_SPEED = 64;
 
 export function originSpeedForKey(key: string): number | null {
   const index = Number.parseInt(key, 10);

@@ -1,6 +1,7 @@
 import { Container, Text, TextStyle } from "pixi.js";
 import type { GeoLabel, Settlement } from "../sim/types";
 import { settlementLabelsVisible, visibleGeoLabels, wrappedWorldToScreen, zoomTier, type CameraLike, type ScreenRect } from "./geo";
+import { settlementLabelText } from "../lore/exonyms";
 import { placeLabels, type LabelCandidate } from "./labelPlacement";
 import { TILE_PX } from "./palette";
 
@@ -37,6 +38,7 @@ const SETTLEMENT_STYLE = new TextStyle({
   fontSize: 12,
   fontWeight: "700",
   fill: "#FFFFFF",
+  align: "center",
   stroke: { color: "#0b0d12", width: 3.5, join: "round" },
 });
 
@@ -64,6 +66,8 @@ export class LabelLayer {
   private readonly geoTexts = new Map<GeoLabel, Text>();
   private readonly settlementTexts = new Map<number, Text>();
   private labels: readonly GeoLabel[] = [];
+  private settlements: readonly Settlement[] = [];
+  private hovered: number | null = null;
 
   constructor() {
     this.screen.addChild(this.geoLayer, this.settlementLayer);
@@ -75,11 +79,18 @@ export class LabelLayer {
     this.labels = labels;
   }
 
+  setHovered(id: number | null): void {
+    if (id === this.hovered) return;
+    this.hovered = id;
+    this.setSettlements(this.settlements);
+  }
+
   setSettlements(settlements: readonly Settlement[]): void {
+    this.settlements = settlements;
     const alive = new Set<number>();
     for (const settlement of settlements) {
       alive.add(settlement.id);
-      const text = `${settlement.name} · ${settlement.population}`;
+      const text = settlementLabelText(settlement, settlements, settlement.id === this.hovered);
       const existing = this.settlementTexts.get(settlement.id);
       if (!existing) {
         const label = new Text({ text, style: SETTLEMENT_STYLE, resolution: 2 });
@@ -141,7 +152,7 @@ export class LabelLayer {
           width: label.width,
           height: label.height,
           anchorY: 1,
-          priority: SETTLEMENT_PRIORITY + settlement.population,
+          priority: SETTLEMENT_PRIORITY + settlement.population + (settlement.id === this.hovered ? SETTLEMENT_PRIORITY : 0),
           slide: false,
         });
       }
@@ -169,6 +180,8 @@ export class LabelLayer {
 
   clear(): void {
     this.setGeoLabels([]);
+    this.settlements = [];
+    this.hovered = null;
     for (const label of this.settlementTexts.values()) label.destroy();
     this.settlementTexts.clear();
   }

@@ -1,4 +1,8 @@
 import { normalizeKardashev, normalizeSettlementEnergy } from "../cosmos/normalize";
+import { coldListsOf, normalizeCulture, normalizeExonyms, normalizeFaith, normalizeGuilds } from "../lore/normalize";
+import { readColdLists } from "./coldLists";
+import { normalizeRealm, realmSettlementFields } from "../realm/normalize";
+import { netCeremonyFields, normalizeSaga } from "../saga/normalize";
 import { normalizeContactList, normalizeEscapeRoute, normalizeKnown, normalizeMachine, normalizeProgress } from "../story/normalize";
 import {
   GEO_LABEL_KINDS,
@@ -9,6 +13,7 @@ import {
   type GeoLabelKind,
   type MapKind,
   type NetQuestion,
+  type NetStatus,
   type PolicyWeights,
   type Settlement,
   type Stats,
@@ -44,6 +49,22 @@ function normalizeNetQuestion(question: Loose<NetQuestion> & Pick<NetQuestion, "
     tick: numberOr(question.tick, 0),
     answered: question.answered ?? null,
     answered_by: numberOrNull(question.answered_by),
+    text: typeof question.text === "string" && question.text.trim().length > 0 ? question.text.slice(0, 280) : undefined,
+    oracle_due_tick: typeof question.oracle_due_tick === "number" && question.oracle_due_tick > 0 ? question.oracle_due_tick : undefined,
+    ...netCeremonyFields(question as Record<string, unknown>),
+  };
+}
+
+export function normalizeNetStatus(value: unknown): NetStatus | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const status = value as Record<string, unknown>;
+  if (typeof status.asking !== "boolean") return undefined;
+  const waiting = Array.isArray(status.waiting_for) ? status.waiting_for.filter((entry): entry is string => typeof entry === "string").map((entry) => entry.slice(0, 200)).slice(0, 8) : [];
+  return {
+    asking: status.asking,
+    waiting_for: waiting,
+    next_question_tick: typeof status.next_question_tick === "number" ? status.next_question_tick : null,
+    oracle_patience_days: typeof status.oracle_patience_days === "number" ? status.oracle_patience_days : null,
   };
 }
 
@@ -88,7 +109,7 @@ function normalizeSettlement(settlement: Loose<Settlement> & Pick<Settlement, "i
       prophets: numberOr(settlement.factions?.prophets, 0),
       contrarians: numberOr(settlement.factions?.contrarians, 0),
     },
-    culture: settlement.culture ?? null,
+    culture: normalizeCulture(settlement.culture),
     relations: Array.isArray(settlement.relations) ? settlement.relations : [],
     policy: normalizePolicy(settlement.policy as Loose<PolicyWeights> | null | undefined),
     records: numberOr(settlement.records, 0),
@@ -97,6 +118,13 @@ function normalizeSettlement(settlement: Loose<Settlement> & Pick<Settlement, "i
     energy: normalizeSettlementEnergy(settlement.energy),
     known: normalizeKnown(settlement.known),
     progress: normalizeProgress(settlement.progress),
+    faith: normalizeFaith(settlement.faith),
+    founded_year: Math.max(0, Math.floor(numberOr(settlement.founded_year, 0))),
+    peak_population: Math.max(numberOr(settlement.peak_population, 0), numberOr(settlement.population, 0)),
+    translators: Math.max(0, Math.floor(numberOr(settlement.translators, 0))),
+    exonyms: normalizeExonyms(settlement.exonyms),
+    guilds: normalizeGuilds(settlement.guilds),
+    ...realmSettlementFields(settlement as Record<string, unknown>),
   };
 }
 
@@ -143,8 +171,13 @@ export function normalizeTerrain(raw: unknown): TerrainView {
 
 export function normalizeFrame(frame: Frame, fallbackMode: GameMode = "Freedom"): Frame {
   const loose = frame as Loose<Frame> & Pick<Frame, "tick">;
+  const cold = loose.cold && typeof loose.cold === "object" && "split" in loose.cold ? { lists: coldListsOf(frame), meta: loose.cold } : readColdLists(frame);
   return {
     ...frame,
+    ...cold.lists,
+    ...normalizeRealm(frame as unknown as Record<string, unknown>),
+    ...normalizeSaga(frame as unknown as Record<string, unknown>),
+    cold: cold.meta,
     citizens: loose.citizens ?? [],
     buildings: loose.buildings ?? [],
     settlements: (loose.settlements ?? []).map(normalizeSettlement),
@@ -154,6 +187,7 @@ export function normalizeFrame(frame: Frame, fallbackMode: GameMode = "Freedom")
     directives: loose.directives ?? [],
     shock: loose.shock ?? null,
     net_questions: (loose.net_questions ?? []).map(normalizeNetQuestion),
+    net_status: normalizeNetStatus(loose.net_status),
     weather_cells: Array.isArray(loose.weather_cells) ? loose.weather_cells.map(String) : undefined,
     local_season: typeof loose.local_season === "string" ? loose.local_season : undefined,
     kardashev: normalizeKardashev(loose.kardashev) ?? undefined,

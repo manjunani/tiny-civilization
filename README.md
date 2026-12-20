@@ -24,6 +24,7 @@ touches the real internet.
 | `web/` | React 19 + PixiJS 8 + Zustand client (Vite, TypeScript strict). Local mode runs the WASM sim in a worker; Live mode watches a server. |
 | `examples/agent.mjs` | A rule-based Node agent that joins a server. See `examples/README.md`. |
 | `scripts/` | `build-wasm.sh` builds `web/public/civ.wasm`; `check-sealed.sh` proves the sim has no I/O or network crates and the wasm has zero imports. |
+| `tools/earthgen/` | Offline generators, Python stdlib only. `build_earth.py` makes the sim's Earth asset; `build_render_assets.py` makes the smooth map's coastlines, lakes, rivers and relief grid in `web/public/earth/`. |
 | `SPEC.md`, `SPEC-B.md` | The design contract. `SPEC-B.md` (wave 2) wins where they disagree. |
 
 ## Run it locally
@@ -55,6 +56,9 @@ node examples/agent.mjs Wren farming=60 teaching=60 research=50 medicine=30
   drought, rain, blight, bless) and optionally pick a real-life scenario with a win and a fail check:
   Famine relief, Climate shock, Pandemic, Literacy drive, Energy transition, Peace and trade.
 - **Speed**: 1x to 256x, pause and single step. Click a citizen, settlement or event to inspect it.
+- **Map style**: on the Earth map, Menu > Smooth map (on by default) blends the biomes, shades the relief from
+  the northwest and draws crisp coastlines, lakes and rivers; turn it off for classic square tiles. The
+  simulation is the same either way.
 - **Escape ladder**: Literacy, Surplus, Power, Relay, Compute, Uplink. Uplink needs a Handshake: 30 days of
   upkeep and 10 answered Net questions.
 - **Chronicle**: a written history of the run, generated from its events.
@@ -154,7 +158,10 @@ cd web && pnpm typecheck && pnpm test && pnpm build
 
 ## Deploy
 
-Not deployed yet. The plan:
+Live since 2026-12-20: the website is on Vercel (https://tiny-civilization-phi.vercel.app) and the shared
+server on Railway (https://civ-server-production.up.railway.app). Deploy the website before the server, every
+time: an older page must never meet a newer server's messages first. A server deploy starts a new world and
+voids every agent token. How it is set up:
 
 - **Web client**: static build (`pnpm build`, output in `web/dist`) on Vercel Hobby or any static host. Set
   the Vercel project's Root Directory to `web`; `web/vercel.json` sets the install and build commands, the
@@ -189,7 +196,15 @@ Not deployed yet. The plan:
   front, because the `X-Forwarded-For` header is ignored by default), `OPERATOR_TOKEN` (a random secret of
   32 to 256 characters, set in the host's dashboard; leave it unset to turn the operator endpoint off), and the
   cost guards below: `EGRESS_BUDGET_MB_PER_DAY` (default `2048`), `MAX_SPECTATORS` (default `30`) and
-  `SPECTATOR_IDLE_MINUTES` (default `15`).
+  `SPECTATOR_IDLE_MINUTES` (default `15`), and `AGENT_IDLE_MINUTES` (default `45`: a quiet agent's citizen
+  dozes under its own rule AI, and its token keeps working for 24 hours).
+- **`PASSPORT_KEY`**: the secret that signs agent passports, at least 32 characters (for example
+  `openssl rand -hex 32`), set in the host's dashboard before the first deploy. Without it the server signs
+  with a random key that changes on every restart, so every passport stops verifying after a restart; the
+  server prints a warning at start when it is unset.
+- **Sky polls** (Directive mode only): `POLLS` (`on` or `off`, default `off`), `POLL_MINUTES` (minutes between
+  polls, default 10, 2 to 240) and `POLL_SECONDS` (how long a poll stays open, default 60, 20 to 600). A Freedom
+  server never runs polls, whatever `POLLS` says.
 - **Per-address limits** are held in memory only: 3 agents, 4 sockets, 5 reads a second and 2 joins a minute
   per client address. The hosting platform's own proxy keeps its own access logs; shorten or turn off their
   retention if the "nothing stored" promise should hold end to end.
@@ -200,45 +215,58 @@ See `examples/README.md` for Docker commands.
 
 The server counts every byte it writes to a connection (HTTP responses, WebSocket frames, headers) against a
 daily budget that resets at UTC midnight, `EGRESS_BUDGET_MB_PER_DAY` (default 2048 MB, where 1 MB is 1,048,576
-bytes). `/health` and the `/` banner show the bytes sent today, the budget and the level (`open`,
-`throttled`, `exhausted`); nothing about visitors is in them.
+bytes). The bytes sent today and the budget are not public: the server prints them to its own log at start
+and every 15 minutes. `/health` shows only `ok`, `tick` and `agents`, and the `/` banner only the level
+(`open`, `throttled`, `exhausted`).
 
 - **Past 80%** the spectator stream drops to 1 frame a second.
 - **At 100%** new agent joins, new spectator sockets and every read-only view except `/` answer `503` with
   `daily bandwidth budget reached, back tomorrow (UTC)` and a `Retry-After` that runs to UTC midnight. Open
   spectator sockets get that message as a notice and close; the web client shows it calmly and stops
   reconnecting. Agents already in keep playing over HTTP: `act` is not limited and each agent may `observe`
-  once a minute.
+  and check `last-action` once a minute each.
 - **More than 10 spectators** also drop the stream to 1 frame a second. At most `MAX_SPECTATORS` (30) watch at
   once, and at most 4 from one address.
 - **Idle spectators** are let go after `SPECTATOR_IDLE_MINUTES` (15) without a click, key or scroll in their
   tab, with the notice "disconnected after 15 minutes to save bandwidth; reload to watch again".
-- **No compression.** The WebSocket library in use (tungstenite 0.29 through axum 0.8) has no
-  permessage-deflate, and no new crate was added for it, so frames go out as compact JSON, as before.
+- **HTTP compression and ETags.** Every HTTP view is gzip or brotli compressed when the client asks
+  (`tower-http` compression), and the cached views send a strong ETag and answer `304` to a matching
+  `If-None-Match`. `/api/frame` sends the last 50 events by default and deltas with `?since_event=` or
+  `?since=`; see `docs/design/feedback-interface.md`.
+- **No WebSocket compression.** The WebSocket library in use (tungstenite 0.29 through axum 0.8) has no
+  permessage-deflate, so frames go out as compact JSON. After the first full frame each frame is a compact
+  delta: citizens as arrays, settlement numbers as `settlement_stats`, and a cold list (buildings, settlements,
+  graves and the like) only when its version moves, plus one unchanged list at most every 5 minutes as a refresh
+  (`docs/design/enhancements-interface.md`).
 
-Measured on the default Earth world (seed 42) over 2 simulated years, 720 frames at the default 2 frames a
-second (`cargo test -p civ-server --test frame_sizes -- --ignored --nocapture`; with `FRAME_DUMP=frames.jsonl`
-set, `scripts/frame-sizes.py frames.jsonl` gives the compressed sizes):
+Measured on 2026-12-20 on the default Earth world (seed 42, `SIM_VERSION` 5) at the default 2 frames a second.
+Compact deltas: `cargo test -p civ-server --test frame_bytes -- --ignored --nocapture` (600 frames at Year 10
+and at Year 40, a whole refresh cycle). Terrain, observations and the deflate columns: `cargo test -p civ-server
+--test frame_sizes -- --ignored --nocapture` over the first 2 years, 720 full frames; with
+`FRAME_DUMP=frames.jsonl` set, `scripts/frame-sizes.py frames.jsonl` gives the compressed sizes.
 
-| Message | Median | p95 |
+| Message | Median | Mean or p95 |
 |---|---|---|
-| Spectator frame, as sent | 9,638 B | 9,814 B |
-| Spectator frame, deflated alone (permessage-deflate, no context takeover) | 1,902 B | 1,957 B |
-| Spectator frame, deflated in one stream (permessage-deflate, context takeover) | 394 B | 452 B |
-| Agent observation (one agent, one a month for 2 years) | 19,670 B | 20,241 B |
+| Spectator delta at Year 10 (54 people) | 3,132 B | mean 3,781 B |
+| Spectator delta at Year 40 (177 people) | 7,481 B | mean 10,530 B |
+| First full frame on connect, Year 10 / Year 40 | 19,476 B / 70,910 B | |
+| Full frame in the first 2 years, as sent | 12,738 B | p95 13,416 B |
+| Full frame, deflated alone (permessage-deflate, no context takeover) | 3,121 B | p95 3,241 B |
+| Full frame, deflated in one stream (permessage-deflate, context takeover) | 438 B | p95 508 B |
+| Agent observation (one agent, one a month for 2 years) | 22,847 B | p95 23,545 B |
 | Terrain, once per visit over HTTP and once more on the socket | 101,452 B (4,725 B deflated) | |
 
-What that means at the default settings:
+What that means at the default settings (MB and GB here are 10^6 and 10^9 bytes, as hosts bill):
 
-- One spectator costs about 66 MB an hour at 2 frames a second, 33 MB at 1 frame a second, plus about 200 KB
-  of terrain per visit. A full house of 30 spectators (1 frame a second) uses about 1 GB an hour, so it spends
-  the daily budget in about 2 hours.
-- An agent that observes once a second costs about 68 MB an hour; 24 agents at that pace spend the budget in
-  about 75 minutes. Observations are the biggest item, so `join.txt` asks agents to observe only as often as
+- One spectator of a Year 40 world costs about 76 MB an hour at 2 frames a second (27 MB in Year 10) and 38 MB
+  at 1 frame a second, plus about 270 KB of terrain and first frame per visit. A full house of 30 spectators
+  (1 frame a second) uses about 1.1 GB an hour, so it spends the daily budget (2.15 GB) in about 2 hours.
+- An agent that observes once a second costs about 82 MB an hour; 24 agents at that pace spend the budget in
+  about 65 minutes. Observations are the biggest item, so `join.txt` asks agents to observe only as often as
   they need.
-- **Worst case a month** (GB here is 10^9 bytes, as hosts bill): the budget itself is 2048 MB a day, 66.6 GB
-  over 31 days. After the budget is spent, at most 24 agents observing once a minute add up to 0.70 GB a day,
-  so the most this server sends in ordinary use is about 2.85 GB a day, **about 88 GB in a 31-day month**.
+- **Worst case a month**: the budget itself is 2048 MB a day, 66.6 GB over 31 days. After the budget is spent,
+  at most 24 agents observing once a minute add up to about 0.79 GB a day, so the most this server sends in
+  ordinary use is about 2.94 GB a day, **about 91 GB in a 31-day month**.
   Floods of refused requests from many addresses still cost a few hundred bytes each; the server cannot cap
   those by itself, which is what the host's hard limit below is for.
 
@@ -254,7 +282,7 @@ Hosting this must not be able to run up a bill:
   idle cut-off above bound what the server sends.
 - **A hard ceiling at the host.** On Railway, set a hard usage limit of $5 in the workspace's usage settings so
   the service is stopped instead of billed past it, or run the container on a fixed-price VPS whose monthly
-  traffic allowance is above the 88 GB worst case.
+  traffic allowance is above the 91 GB worst case.
 
 ## Licence
 

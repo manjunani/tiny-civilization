@@ -14,6 +14,7 @@ import { runDetent, storeActions, storeSource } from "./source";
 import { emulatorRequested, xrSupport } from "./xr/support";
 import type { XrHandle } from "./xr/session";
 import "./tabletop.css";
+import { importWithRetry } from "../ui/importWithRetry";
 
 const LOD_WORDS = { far: "Overview", mid: "Table view", near: "Leaning in" } as const;
 const EONS_NOTE = "Eons freezes Earth into a summary. There is no way back to the hourly map.";
@@ -142,7 +143,7 @@ export default function TabletopView() {
     const preview = previewRef.current;
     preview?.stop();
     setInXr(true);
-    import("./xr/session")
+    importWithRetry(() => import("./xr/session"))
       .then(({ startTabletopXR }) =>
         startTabletopXR(source, actions, {
           onEnd: () => {

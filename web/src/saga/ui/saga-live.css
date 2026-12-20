@@ -1,0 +1,308 @@
+.saga-dock {
+  position: absolute;
+  right: var(--hud-gap);
+  bottom: calc(var(--hud-bottom) + 196px);
+  width: min(320px, calc(100vw - 24px));
+  max-height: calc(100vh - var(--hud-top) - var(--hud-bottom) - 220px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  pointer-events: none;
+}
+
+.saga-dock:empty {
+  display: none;
+}
+
+.hud[data-drawer="true"] .saga-dock {
+  right: calc(340px + 2 * var(--hud-gap));
+  bottom: calc(var(--hud-bottom) + 4px);
+}
+
+.ceremony-moment,
+.sky-poll {
+  pointer-events: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--hud-border);
+  border-radius: var(--hud-radius);
+  background: var(--hud-bg-solid);
+  color: var(--hud-text);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
+  animation: saga-in 0.25s ease-out;
+}
+
+@keyframes saga-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ceremony-moment,
+  .sky-poll {
+    animation: none;
+  }
+}
+
+.ceremony-moment__head,
+.sky-poll__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ceremony-moment__overline,
+.sky-poll__overline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--hud-gold);
+}
+
+.ceremony-moment__title,
+.sky-poll__title {
+  margin: 4px 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.ceremony-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.ceremony-body__question {
+  margin: 0;
+  font-style: italic;
+  line-height: 1.4;
+}
+
+.ceremony-body__meta,
+.ceremony-body__waiting {
+  margin: 0;
+  color: var(--hud-muted);
+}
+
+.card .ceremony-body__meta,
+.card .ceremony-body__waiting {
+  color: var(--text-muted);
+}
+
+.ceremony-body__countdown {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  font-weight: 600;
+}
+
+.ceremony-answers {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ceremony-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.ceremony-answer[data-chosen="true"] {
+  outline: 1px solid var(--hud-gold);
+  background: rgba(245, 184, 61, 0.1);
+}
+
+.card .ceremony-answer {
+  background: var(--surface-sunken);
+}
+
+.card .ceremony-answer[data-chosen="true"] {
+  outline-color: var(--cat-ochre);
+  background: #fdf6e3;
+}
+
+.ceremony-answer__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.ceremony-answer__by {
+  font-size: 12px;
+}
+
+.ceremony-answer__text {
+  margin: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+
+.ceremony-answer__votes {
+  font-size: 11px;
+  opacity: 0.8;
+}
+
+.ceremony-rep {
+  padding: 1px 6px;
+  border-radius: var(--radius-chip);
+  font-size: 10px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.ceremony-rep--good {
+  color: #052e16;
+  background: var(--hud-good);
+}
+
+.ceremony-rep--bad {
+  color: #450a0a;
+  background: var(--hud-bad);
+}
+
+.ceremony-rep--law {
+  color: #1c1300;
+  background: var(--hud-gold);
+}
+
+.ceremony-bar {
+  position: relative;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.card .ceremony-bar {
+  background: var(--border);
+}
+
+.ceremony-bar__fill {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  background: var(--hud-accent);
+  transition: transform 0.4s ease-out;
+}
+
+.ceremony-answer[data-chosen="true"] .ceremony-bar__fill {
+  background: var(--hud-gold);
+}
+
+.ceremony-body__outcome {
+  margin: 0;
+  font-weight: 600;
+}
+
+.ceremony-body__outcome--folly {
+  color: var(--hud-bad);
+}
+
+.card .ceremony-body__outcome--folly {
+  color: var(--bad);
+}
+
+.sky-poll__timer {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sky-poll__options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sky-poll__option {
+  position: relative;
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 34px;
+  padding: 6px 10px;
+  overflow: hidden;
+  border: 1px solid var(--hud-border);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.sky-poll__option:hover:not(:disabled) {
+  background: var(--hud-hover);
+}
+
+.sky-poll__option:focus-visible {
+  outline: 2px solid var(--hud-accent);
+  outline-offset: 2px;
+}
+
+.sky-poll__option:disabled {
+  cursor: default;
+}
+
+.sky-poll__option[data-picked="true"] {
+  border-color: var(--hud-accent);
+}
+
+.sky-poll__fill {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  background: var(--hud-pressed);
+  transition: transform 0.4s ease-out;
+}
+
+.sky-poll__label,
+.sky-poll__votes {
+  position: relative;
+}
+
+.sky-poll__note,
+.sky-poll__status,
+.sky-poll__hint {
+  display: block;
+  margin: 4px 0 0;
+  font-size: 11px;
+  color: var(--hud-muted);
+}
+
+.sky-poll__status {
+  color: var(--hud-text);
+}
+
+.net-ceremony-row {
+  margin-top: 6px;
+}
+
+.net-ceremony-row__watch {
+  margin-top: 4px;
+}

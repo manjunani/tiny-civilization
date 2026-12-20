@@ -1,0 +1,172 @@
+.lore-taboo {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  background: rgba(248, 113, 113, 0.1);
+  color: var(--hud-text);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.lore-taboo strong {
+  color: var(--hud-bad);
+  font-weight: 600;
+}
+
+.lore-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lore-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--hud-hover);
+}
+
+.lore-item__head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  justify-content: space-between;
+}
+
+.lore-item__name {
+  font-weight: 600;
+  color: var(--hud-text);
+  font-size: 13px;
+}
+
+.lore-item__meta {
+  font-size: 12px;
+  color: var(--hud-muted);
+}
+
+.lore-item__text {
+  margin: 0;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--hud-muted);
+}
+
+.lore-progress {
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.lore-progress span {
+  display: block;
+  height: 100%;
+  background: var(--hud-gold);
+}
+
+.lore-item[data-phase="Ruin"] .lore-progress span {
+  background: var(--hud-faint);
+}
+
+.lore-board {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.lore-board__column {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.lore-board__title {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--hud-muted);
+  display: flex;
+  justify-content: space-between;
+}
+
+.lore-board__column[data-status="Kept"] .lore-board__title {
+  color: var(--hud-good);
+}
+
+.lore-board__column[data-status="Broken"] .lore-board__title {
+  color: var(--hud-bad);
+}
+
+.lore-prophecy {
+  margin: 0;
+  padding: 6px;
+  border-radius: 6px;
+  background: var(--hud-hover);
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--hud-text);
+  overflow-wrap: anywhere;
+}
+
+.lore-prophecy cite {
+  display: block;
+  margin-top: 2px;
+  font-style: normal;
+  color: var(--hud-muted);
+  font-size: 11px;
+}
+
+.lore-crest {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-right: 4px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.35);
+  font-size: 11px;
+  line-height: 1;
+}
+
+.lore-people {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.lore-rival {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lore-story-board {
+  margin: 0 0 16px;
+}
+
+.story-chronicle .lore-board__title,
+.story-chronicle .lore-prophecy cite {
+  color: var(--text-muted);
+}
+
+.story-chronicle .lore-prophecy {
+  background: var(--surface-sunken);
+  color: var(--text);
+}
+
+@media (max-width: 520px) {
+  .lore-board {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

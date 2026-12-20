@@ -1,9 +1,13 @@
 import { useMemo, useState, type ReactNode } from "react";
+import { ShareCardButton } from "../cards/ShareCardButton";
 import { sim } from "../sim/controller";
 import { POLICY_LABELS, POLICY_ORDER } from "../sim/scenarios";
 import type { CitizenDetail, CitizenSummary, Personality, Skills } from "../sim/types";
 import { useCivStore } from "../store";
 import { FamilyTab, GeneChips, WhyLine } from "../story/ui/CitizenStory";
+import { CitizenRealm } from "../realm/ui/CitizenRealm";
+import { CitizenSaga } from "../saga/ui/CitizenSaga";
+import { CraftLine, CrestBadge, HouseTab, RivalsSection } from "../lore/ui/CitizenLore";
 import {
   citizenPosition,
   clampPercent,
@@ -18,8 +22,9 @@ import { Icon } from "../ui/Icon";
 import { BalanceBar, MagnitudeBar } from "../ui/Meter";
 import { citizenSentence } from "./sentences";
 
-type Tab = "life" | "ties" | "mind" | "family";
-const TAB_LABELS: Record<Tab, string> = { life: "Life", ties: "Ties", mind: "Mind", family: "Family" };
+type Tab = "life" | "ties" | "house" | "mind" | "family";
+const TAB_LABELS: Record<Tab, string> = { life: "Life", ties: "Ties", house: "House", mind: "Mind", family: "Family" };
+const TAB_ORDER: readonly Tab[] = ["life", "ties", "house", "mind", "family"];
 
 const SKILL_ORDER: (keyof Skills)[] = [
   "gathering",
@@ -85,6 +90,8 @@ function LifeTab({ detail }: { detail: CitizenDetail }) {
           ))}
         </ol>
       )}
+      <CitizenSaga detail={detail} />
+      <CitizenRealm detail={detail} />
       <h3 className="drawer__section">Facts</h3>
       <dl className="facts">
         <Fact label="Sex">{detail.sex}</Fact>
@@ -139,6 +146,7 @@ function TiesTab({ detail }: { detail: CitizenDetail }) {
           ))}
         </ul>
       )}
+      <RivalsSection detail={detail} />
       <h3 className="drawer__section">Society</h3>
       <dl className="facts">
         <Fact label="Faction">
@@ -169,6 +177,7 @@ function TiesTab({ detail }: { detail: CitizenDetail }) {
             </span>
           )}
         </Fact>
+        <CraftLine detail={detail} />
       </dl>
     </>
   );
@@ -236,6 +245,12 @@ export function CitizenDrawer({ selectedId }: { selectedId: number }) {
     settlementId === null ? undefined : state.frame?.settlements.find((entry) => entry.id === settlementId),
   );
   const [tab, setTab] = useState<Tab>("life");
+  const houseId = useCivStore((state) => (state.detail?.id === selectedId ? state.detail.house : null) ?? summary?.house ?? null);
+  const houseName = useCivStore((state) => {
+    const fromDetail = state.detail?.id === selectedId ? state.detail.house_name : null;
+    if (fromDetail) return fromDetail;
+    return houseId === null ? null : (state.frame?.houses?.find((house) => house.id === houseId)?.name ?? null);
+  });
 
   const displayName = detail?.name ?? summary?.name ?? name ?? `Citizen #${selectedId}`;
   const source = detail ?? summary;
@@ -258,7 +273,13 @@ export function CitizenDrawer({ selectedId }: { selectedId: number }) {
         <div className="drawer__badges">
           <span className="hud-overline">Citizen #{selectedId}</span>
           {isAgent && <span className="hud-badge hud-badge--accent">Outside agent</span>}
-          {detail?.infected && <span className="hud-badge hud-badge--bad">Infected</span>}
+          {(detail?.infected || summary?.sick) && <span className="hud-badge hud-badge--bad">{summary?.sick ? "Sick" : "Infected"}</span>}
+          {houseId !== null && houseName && (
+            <span className="hud-badge">
+              <CrestBadge houseId={houseId} />
+              {houseName}
+            </span>
+          )}
         </div>
         <h2 id="drawer-title" className="drawer__sentence">
           {sentence}
@@ -277,6 +298,7 @@ export function CitizenDrawer({ selectedId }: { selectedId: number }) {
             <Icon name="target" size={14} />
             {following ? "Following" : "Follow"}
           </button>
+          <ShareCardButton request={{ kind: "citizen", id: selectedId }} />
           <button type="button" className="hud-btn" onClick={() => sim.select(null)} title="Close (Esc)">
             <Icon name="close" size={14} />
             Close
@@ -285,7 +307,7 @@ export function CitizenDrawer({ selectedId }: { selectedId: number }) {
         {source && <Needs source={source} />}
       </header>
       <div className="drawer__tabs" role="tablist" aria-label="Citizen details">
-        {(["life", "ties", "mind", "family"] as const).map((entry) => (
+        {TAB_ORDER.map((entry) => (
           <button
             key={entry}
             type="button"
@@ -308,6 +330,8 @@ export function CitizenDrawer({ selectedId }: { selectedId: number }) {
             <TiesTab detail={detail} />
           ) : tab === "family" ? (
             <FamilyTab detail={detail} />
+          ) : tab === "house" ? (
+            <HouseTab detail={detail} />
           ) : (
             <MindTab detail={detail} />
           )

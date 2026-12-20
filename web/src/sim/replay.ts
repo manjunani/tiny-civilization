@@ -47,6 +47,7 @@ export interface ReplayLink {
   tick: number | null;
   settings: WorldSettings;
   simVersion: string | null;
+  savedAs?: string;
 }
 
 export const SIM_VERSION_PARAM = "sim";
@@ -55,6 +56,12 @@ export function simVersionText(value: unknown): string | null {
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
   if (typeof value === "string" && /^[0-9A-Za-z._-]{1,32}$/.test(value)) return value;
   return null;
+}
+
+export function simVersionWarning(saved: string | null, running: unknown, what: string): string | null {
+  const current = simVersionText(running);
+  if (saved === null || current === null || saved === current) return null;
+  return `${what} was made with simulation version ${saved}; this build runs version ${current}, so the world may differ.`;
 }
 
 function boundedParam(text: string | null, min: number, max: number, fallback: number): number {
@@ -100,7 +107,7 @@ export function decodeBase64Url(encoded: string): string {
   return new TextDecoder().decode(bytes);
 }
 
-function isLogEntry(value: unknown): value is CommandLogEntry {
+export function isLogEntry(value: unknown): value is CommandLogEntry {
   if (typeof value !== "object" || value === null) return false;
   const { tick, command } = value as { tick?: unknown; command?: unknown };
   if (typeof tick !== "number" || !Number.isInteger(tick) || tick < 0) return false;

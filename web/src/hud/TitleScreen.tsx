@@ -1,17 +1,39 @@
 import { useEffect, useRef, useState } from "react";
 import { sim } from "../sim/controller";
 import { LIVE_SERVER } from "../sim/liveServer";
-import { SCENARIOS } from "../sim/scenarios";
+import { EARTH_SCENARIOS, SCENARIO_QUESTIONS, SCENARIOS } from "../sim/scenarios";
 import { SCENARIO_KINDS, type ScenarioKind } from "../sim/types";
 import { useCivStore } from "../store";
 import { Icon } from "../ui/Icon";
+import { firstCoachStep } from "./coachMarks";
+import { wasmProgressText } from "./wasmProgress";
+import "../realm/realm.css";
+import "../saga/ui/saga-story.css";
+
+const CHALLENGE_KINDS = SCENARIO_KINDS.filter((kind) => !EARTH_SCENARIOS.has(kind));
+const ECHO_KINDS = SCENARIO_KINDS.filter((kind) => EARTH_SCENARIOS.has(kind));
+
+function ScenarioPick({ kind }: { kind: ScenarioKind }) {
+  const info = SCENARIOS[kind];
+  const question = SCENARIO_QUESTIONS[kind];
+  return (
+    <li>
+      <button type="button" className="scenario-pick" onClick={() => guide(kind)}>
+        <strong>{info.title}</strong>
+        {question ? <span className="scenario__question">{question}</span> : <span>{info.start}</span>}
+        <span className="scenario-pick__win">Win: {info.win}</span>
+      </button>
+    </li>
+  );
+}
 
 type Step = "choose" | "guide" | "join";
 
 export function startGuide(): void {
   const state = useCivStore.getState();
   if (state.guideDone) return;
-  state.setGuideStep("origin");
+  const first = firstCoachStep(new Set(state.coachDone), true);
+  if (first) state.setGuideStep(first);
 }
 
 function watch(): void {
@@ -39,6 +61,22 @@ function guide(scenario: ScenarioKind): void {
   startGuide();
 }
 
+function WasmProgressBar() {
+  const progress = useCivStore((state) => state.wasmProgress);
+  const ready = useCivStore((state) => state.connection === "ready");
+  const local = useCivStore((state) => state.mode === "local");
+  if (!local || progress === null || (ready && progress.loaded >= progress.total)) return null;
+  const view = wasmProgressText(progress.loaded, progress.total, ready);
+  return (
+    <div className="title-progress" role="progressbar" aria-label="Loading the world engine" aria-valuemin={0} aria-valuemax={100} aria-valuenow={view.percent} aria-valuetext={view.text}>
+      <div className="title-progress__track">
+        <span className="title-progress__fill" style={{ width: `${view.percent}%` }} />
+      </div>
+      <span>{view.text}</span>
+    </div>
+  );
+}
+
 export function TitleScreen() {
   const open = useCivStore((state) => state.titleOpen);
   const citizens = useCivStore((state) => state.worldSettings.citizens);
@@ -64,9 +102,13 @@ export function TitleScreen() {
         <p className="title-screen__lede">
           A living world on our own Earth. Every citizen follows simple rules of need, skill and friendship. You watch, nudge, or join.
         </p>
+        <WasmProgressBar />
         {step === "choose" && (
           <div className="title-screen__actions">
-            <button ref={watchRef} type="button" className="title-btn title-btn--primary" onClick={watch}>
+            <button ref={watchRef} type="button" className="title-btn title-btn--primary title-btn--start" onClick={watch} aria-describedby="start-here">
+              <span id="start-here" className="title-btn__badge">
+                Start here
+              </span>
               <Icon name="play" size={18} />
               <span>
                 <strong>Watch</strong>
@@ -100,15 +142,16 @@ export function TitleScreen() {
         )}
         {step === "guide" && (
           <div className="title-screen__scenarios">
+            <span className="hud-overline">Challenges</span>
             <ul className="scenario-picks">
-              {SCENARIO_KINDS.map((kind) => (
-                <li key={kind}>
-                  <button type="button" className="scenario-pick" onClick={() => guide(kind)}>
-                    <strong>{SCENARIOS[kind].title}</strong>
-                    <span>{SCENARIOS[kind].start}</span>
-                    <span className="scenario-pick__win">Win: {SCENARIOS[kind].win}</span>
-                  </button>
-                </li>
+              {CHALLENGE_KINDS.map((kind) => (
+                <ScenarioPick key={kind} kind={kind} />
+              ))}
+            </ul>
+            <span className="hud-overline">Echoes of history, on Earth</span>
+            <ul className="scenario-picks">
+              {ECHO_KINDS.map((kind) => (
+                <ScenarioPick key={kind} kind={kind} />
               ))}
             </ul>
             <button type="button" className="hud-btn" onClick={() => setStep("choose")}>

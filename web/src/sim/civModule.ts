@@ -33,7 +33,13 @@ interface WaveTwoExports {
   tc_slot_drop(slot: number): void;
 }
 
-type CivExports = CoreExports & Partial<WaveTwoExports> & Record<string, unknown>;
+interface SagaExports {
+  tc_story(): number;
+  tc_capsule(): number;
+  tc_capsule_import(ptr: number, len: number): number;
+}
+
+type CivExports = CoreExports & Partial<WaveTwoExports> & Partial<SagaExports> & Record<string, unknown>;
 
 export type WasmFunction = (...args: number[]) => number;
 
@@ -57,12 +63,14 @@ const decoder = new TextDecoder();
 export const MISSING_WASM_HINT =
   "Build it with scripts/build-wasm.sh (writes web/public/civ.wasm), or switch to Live server mode.";
 
-function requireExport<K extends keyof WaveTwoExports>(exports: CivExports, name: K): WaveTwoExports[K] {
+type OptionalExports = WaveTwoExports & SagaExports;
+
+function requireExport<K extends keyof OptionalExports>(exports: CivExports, name: K): OptionalExports[K] {
   const value = exports[name];
   if (typeof value !== "function") {
     throw new Error(`This civ.wasm has no ${name}. Rebuild it from the current civ-wasm crate.`);
   }
-  return value.bind(exports) as WaveTwoExports[K];
+  return value.bind(exports) as OptionalExports[K];
 }
 
 export class CivModule {
@@ -154,6 +162,23 @@ export class CivModule {
     return Array.isArray(parsed) ? (parsed as ChronicleEntry[]) : [];
   }
 
+  story(): unknown {
+    const text = this.readOutput(requireExport(this.exports, "tc_story")());
+    return text.length === 0 ? null : (JSON.parse(text) as unknown);
+  }
+
+  capsule(): { text: string | null; error: string | null } {
+    const text = this.readOutput(requireExport(this.exports, "tc_capsule")());
+    if (text.length === 0 || text === "null") return { text: null, error: this.lastError() };
+    return { text, error: null };
+  }
+
+  capsuleImport(text: string): string | null {
+    const call = requireExport(this.exports, "tc_capsule_import");
+    const status = this.withInput(text, (ptr, len) => call(ptr, len));
+    return status === 0 ? null : this.lastError();
+  }
+
   runHeadless(config: Config, years: number): HeadlessResult {
     const call = requireExport(this.exports, "tc_run_headless");
     const ptr = this.withInput(JSON.stringify(config), (input, len) => call(input, len, years));
@@ -194,14 +219,56 @@ export function wasmUrl(locationHref: string): string {
   return new URL(`${import.meta.env.BASE_URL}civ.wasm`, locationHref).href;
 }
 
+const WASM_BYTES_WITHOUT_BUILD_SIZE = 2_200_000;
+
+export function expectedWasmBytes(builtSize: unknown): number {
+  return typeof builtSize === "number" && Number.isInteger(builtSize) && builtSize > 0 ? builtSize : WASM_BYTES_WITHOUT_BUILD_SIZE;
+}
+
+export const EXPECTED_WASM_BYTES = expectedWasmBytes(typeof __CIV_WASM_BYTES__ === "undefined" ? null : __CIV_WASM_BYTES__);
+
+export type WasmProgress = (loaded: number, total: number) => void;
+
+export function progressTotal(contentLength: string | null, encoding: string | null, loaded: number): number {
+  const length = Number(contentLength);
+  const identity = encoding === null || encoding.trim() === "" || encoding.trim().toLowerCase() === "identity";
+  const base = identity && Number.isFinite(length) && length > 0 ? length : EXPECTED_WASM_BYTES;
+  return Math.max(base, loaded);
+}
+
+export function countedResponse(response: Response, onProgress?: WasmProgress): Response {
+  if (!onProgress || !response.body) return response;
+  const contentLength = response.headers.get("content-length");
+  const encoding = response.headers.get("content-encoding");
+  const reader = response.body.getReader();
+  let loaded = 0;
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const { done, value } = await reader.read();
+      if (done) {
+        onProgress(loaded, loaded);
+        controller.close();
+        return;
+      }
+      loaded += value.byteLength;
+      onProgress(loaded, progressTotal(contentLength, encoding, loaded));
+      controller.enqueue(value);
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  });
+  return new Response(stream, { status: response.status, statusText: response.statusText, headers: response.headers });
+}
+
 function hasWasmMagic(bytes: ArrayBuffer): boolean {
   const head = new Uint8Array(bytes, 0, Math.min(4, bytes.byteLength));
   return head.length === 4 && head[0] === 0x00 && head[1] === 0x61 && head[2] === 0x73 && head[3] === 0x6d;
 }
 
-async function compileCivModule(url: string): Promise<WebAssembly.Module> {
+async function compileCivModule(url: string, onProgress?: WasmProgress): Promise<WebAssembly.Module> {
   try {
-    const response = await fetch(url);
+    const response = countedResponse(await fetch(url), onProgress);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const contentType = response.headers.get("content-type") ?? "";
     if (contentType.includes("application/wasm")) return await WebAssembly.compileStreaming(response);
@@ -209,7 +276,8 @@ async function compileCivModule(url: string): Promise<WebAssembly.Module> {
     if (!hasWasmMagic(bytes)) throw new Error("the response is not a WebAssembly binary");
     return await WebAssembly.compile(bytes);
   } catch (streamingError) {
-    const response = await fetch(url).catch(() => null);
+    const fetched = await fetch(url).catch(() => null);
+    const response = fetched && fetched.ok ? countedResponse(fetched, onProgress) : fetched;
     if (!response || !response.ok) {
       throw new Error(`civ.wasm is missing at ${url}. ${MISSING_WASM_HINT}`);
     }
@@ -258,8 +326,9 @@ function asCivExports(exports: WebAssembly.Exports): CivExports {
 export async function loadCivModule(
   locationHref: string,
   onImports?: (imports: WasmImportInfo[]) => void,
+  onProgress?: WasmProgress,
 ): Promise<CivModule> {
-  const module = await compileCivModule(wasmUrl(locationHref));
+  const module = await compileCivModule(wasmUrl(locationHref), onProgress);
   const imports = listImports(module);
   onImports?.(imports);
   const instance = await WebAssembly.instantiate(module, stubImports(imports));

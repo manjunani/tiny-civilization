@@ -13,6 +13,13 @@ describe("eventTier", () => {
     }
   });
 
+  it("makes famine dilemmas and broken taboos tier-1 moments", () => {
+    expect(eventTier("FamineDilemma")).toBe(1);
+    expect(eventTier("TabooBroken")).toBe(1);
+    expect(eventTier("WonderCompleted")).toBe(2);
+    expect(eventTier("WonderPhase")).toBeNull();
+  });
+
   it("puts foundings, leaders, raids, discoveries and speech in tier 2", () => {
     for (const kind of ["SettlementFounded", "LeaderChosen", "Raid", "Discovery", "AgentSaid", "Enlightenment"] as const) {
       expect(eventTier(kind)).toBe(2);

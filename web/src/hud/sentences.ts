@@ -40,6 +40,11 @@ const ROLE_WORDS: Record<Occupation, string> = {
   Leader: "leader",
   Child: "child",
   Elder: "elder",
+  Translator: "translator",
+  Priest: "priest",
+  Merchant: "merchant",
+  Bard: "bard",
+  Herder: "herder",
 };
 
 export interface SentenceInput {

@@ -89,3 +89,46 @@ export function localSeason(season: string, latitude: number | null): LocalSeaso
   if (absLat > 60 && (local === "Spring" || local === "Autumn")) return "Winter";
   return local;
 }
+
+export const NIGHT_COLOR = 0x0a1230;
+export const TWILIGHT_COLOR = 0x3a2a50;
+export const DAWN_COLOR = 0xff9a5a;
+export const DUSK_COLOR = 0xff8a4a;
+
+export interface SkyTint {
+  color: number;
+  alpha: number;
+}
+
+export function skyTint(tick: number, maxAlpha = 0.42): SkyTint {
+  const hour = hourOfDay(tick);
+  if (hour >= 21 || hour < 5) return { color: NIGHT_COLOR, alpha: maxAlpha };
+  if (hour === 5) return { color: TWILIGHT_COLOR, alpha: maxAlpha * 0.85 };
+  if (hour === 6) return { color: DAWN_COLOR, alpha: 0.16 };
+  if (hour === 19) return { color: DUSK_COLOR, alpha: 0.18 };
+  if (hour === 20) return { color: TWILIGHT_COLOR, alpha: maxAlpha * 0.7 };
+  return { color: NIGHT_COLOR, alpha: 0 };
+}
+
+export interface TickRateSample {
+  tick: number;
+  at: number;
+  rate: number | null;
+}
+
+const RATE_SMOOTHING = 0.3;
+const RATE_MIN_GAP_MS = 250;
+
+export function nextTickRate(previous: TickRateSample | null, tick: number, at: number): TickRateSample {
+  if (!previous || tick < previous.tick) return { tick, at, rate: null };
+  const elapsed = at - previous.at;
+  if (tick === previous.tick || elapsed < RATE_MIN_GAP_MS) return previous;
+  const instant = ((tick - previous.tick) * 1000) / elapsed;
+  const rate = previous.rate === null ? instant : previous.rate + (instant - previous.rate) * RATE_SMOOTHING;
+  return { tick, at, rate };
+}
+
+export function dayNightShown(mode: "local" | "live", speed: number, liveRate: number | null): boolean {
+  if (mode === "local") return dayNightVisible(speed);
+  return liveRate !== null && liveRate <= DAY_NIGHT_MAX_SPEED;
+}

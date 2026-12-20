@@ -7,6 +7,7 @@ import { useOrigin } from "./hooks";
 import { MilestonesRail } from "./MilestonesRail";
 import { OriginBottomBar } from "./OriginBottomBar";
 import { OriginDrawer } from "./OriginDrawer";
+import { OriginPacing } from "./OriginPacing";
 import { OriginTimePill, PreviewBadge } from "./OriginTimePill";
 import { TreeOfLife } from "./TreeOfLife";
 
@@ -49,6 +50,7 @@ export function OriginHud() {
       <div className="top-center origin-top-center">
         <OriginTimePill />
         <PreviewBadge />
+        <OriginPacing />
       </div>
       <OriginTopRight />
       <div className="left-rail">

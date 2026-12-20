@@ -214,6 +214,16 @@ export interface TerrainChunk {
   dirty: boolean;
 }
 
+export interface MapPainter {
+  readonly smooth: boolean;
+  readonly chunks: readonly TerrainChunk[];
+  readonly width: number;
+  readonly height: number;
+  readonly tileKinds: readonly number[];
+  riverAt(x: number, y: number): boolean;
+  applyChanges(changes: readonly TileChange[]): TerrainChunk[];
+}
+
 function chunkCanvas(rect: ChunkRect): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
   const canvas = document.createElement("canvas");
   canvas.width = rect.width * TILE_PX;
@@ -224,21 +234,27 @@ function chunkCanvas(rect: ChunkRect): { canvas: HTMLCanvasElement; ctx: CanvasR
   return { canvas, ctx };
 }
 
-export class TerrainPainter {
+export function createTerrainChunk(rect: ChunkRect): TerrainChunk {
+  const summer = chunkCanvas(rect);
+  const winter = chunkCanvas(rect);
+  return { rect, canvas: summer.canvas, ctx: summer.ctx, winterCanvas: winter.canvas, winterCtx: winter.ctx, dirty: false };
+}
+
+export class TerrainPainter implements MapPainter {
+  readonly smooth = false;
   readonly chunks: TerrainChunk[];
   private tiles: number[];
   private depths: Uint8Array;
   private readonly columns: number;
 
-  constructor(readonly terrain: TerrainView) {
-    this.tiles = terrain.tiles.slice();
+  constructor(
+    readonly terrain: TerrainView,
+    tiles: readonly number[] = terrain.tiles,
+  ) {
+    this.tiles = tiles.slice();
     this.depths = waterDepths(this.tiles, terrain.width, terrain.height);
     this.columns = chunkGrid(terrain.width, terrain.height).columns;
-    this.chunks = chunkRects(terrain.width, terrain.height).map((rect) => {
-      const summer = chunkCanvas(rect);
-      const winter = chunkCanvas(rect);
-      return { rect, canvas: summer.canvas, ctx: summer.ctx, winterCanvas: winter.canvas, winterCtx: winter.ctx, dirty: false };
-    });
+    this.chunks = chunkRects(terrain.width, terrain.height).map(createTerrainChunk);
     for (const chunk of this.chunks) this.paintChunk(chunk);
   }
 

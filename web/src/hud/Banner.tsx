@@ -32,8 +32,34 @@ export function bannerView(event: CivEvent, era: string | undefined, shockKind: 
     }
     case "Schism":
       return { overline: "Society", title: "A schism", text: event.text, tone: "bad" };
+    case "FamineDilemma":
+      return { overline: "Culture", title: event.title?.trim() || "Famine dilemma", text: event.text, tone: "bad" };
+    case "TabooBroken":
+      return { overline: "Culture", title: event.title?.trim() || "Taboo broken", text: event.text, tone: "gold" };
+    case "Omen":
+      return { overline: "Faith", title: event.title?.trim() || "An omen", text: event.text, tone: "gold" };
+    case "FaithSchism":
+      return { overline: "Faith", title: event.title?.trim() || "Schism of faith", text: event.text, tone: "bad" };
+    case "War":
+      return { overline: "Diplomacy", title: event.title?.trim() || "War", text: event.text, tone: "bad" };
+    case "Battle":
+      return { overline: "War", title: event.title?.trim() || "Battle", text: event.text, tone: "bad" };
+    case "FirstContact":
+      return { overline: "Another people", title: event.title?.trim() || "First contact", text: event.text, tone: "gold" };
+    case "Exodus":
+      return { overline: "Climate", title: event.title?.trim() || "Exodus", text: event.text, tone: "bad" };
+    case "NetCeremony":
+      return { overline: "The Net", title: "The people chose an answer", text: event.text, tone: "gold" };
+    case "Ending":
+      return { overline: "An ending", title: event.title?.trim() || "The end", text: event.text, tone: "gold" };
+    case "CapsuleFound":
+      return { overline: "Another world", title: "A time capsule is found", text: event.text, tone: "gold" };
+    case "KnowingStranger":
+      return { overline: "A stranger", title: "Someone who knows things", text: event.text, tone: "gold" };
+    case "SkyDecided":
+      return { overline: "The watchers", title: "The sky has decided", text: event.text, tone: "gold" };
     default:
-      return { overline: splitWords(event.kind), title: splitWords(event.kind), text: event.text, tone: "neutral" };
+      return { overline: splitWords(event.kind), title: event.title?.trim() || splitWords(event.kind), text: event.text, tone: "neutral" };
   }
 }
 

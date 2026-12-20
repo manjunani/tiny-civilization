@@ -1,5 +1,7 @@
-import { isLiveCitizenDetail, isLiveFrame, isLiveTerrain, liveChronicle } from "./liveGuard";
+import { CompactDecoder } from "./compact";
+import { isLiveCitizenDetail, isLiveFrame, isLiveTerrain, liveChronicle, spectatorMessageKind } from "./liveGuard";
 import { ACTIVITY_MESSAGE, activityDue, budgetRefusal, budgetSpent, serverNotice, type ServerNotice } from "./liveNotice";
+import { fillFrameDelta } from "./frameDelta";
 import { normalizeTerrain } from "./normalize";
 import type { ChronicleEntry, CitizenDetail, Frame, SpectatorMessage, TerrainView } from "./types";
 
@@ -9,12 +11,23 @@ export interface LiveHandlers {
   onStatus(status: "connecting" | "live" | "closed" | "ended"): void;
   onError(message: string): void;
   onNotice(message: string): void;
+  onAgents?(roll: unknown): void;
+  onAgentNotice?(notice: unknown): void;
+  onPoll?(message: unknown): void;
 }
 
 const ACTIVITY_EVENTS = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
 
 const RECONNECT_BASE_MS = 1000;
 const RECONNECT_MAX_MS = 10000;
+export const REPAIR_INTERVAL_MS = 15000;
+
+export function reconnectDelay(attempt: number, random: () => number = Math.random): number {
+  const steps = Math.max(0, Math.min(16, Math.floor(attempt)));
+  const backoff = Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** steps);
+  const spread = Math.min(1, Math.max(0, random()));
+  return Math.round(backoff * (0.5 + spread));
+}
 
 export function normalizeBaseUrl(input: string): string {
   const trimmed = input.trim().replace(/\/+$/, "");
@@ -33,14 +46,6 @@ export function toWebSocketUrl(baseUrl: string, path: string): string {
   return url.href;
 }
 
-function isSpectatorMessage(value: unknown): value is SpectatorMessage {
-  if (typeof value !== "object" || value === null) return false;
-  const message = value as { type?: unknown; terrain?: unknown; frame?: unknown };
-  if (message.type === "terrain") return isLiveTerrain(message.terrain);
-  if (message.type === "frame") return isLiveFrame(message.frame);
-  return false;
-}
-
 export class LiveConnection {
   private socket: WebSocket | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -49,6 +54,10 @@ export class LiveConnection {
   private warnedMalformed = false;
   private ended = false;
   private lastActivitySent: number | null = null;
+  private lastFrame: Record<string, unknown> | null = null;
+  private readonly decoder = new CompactDecoder();
+  private repairing = false;
+  private lastRepairAt = Number.NEGATIVE_INFINITY;
   private readonly abort = new AbortController();
 
   constructor(
@@ -91,6 +100,35 @@ export class LiveConnection {
       if (error instanceof HttpError && error.status === 404) return null;
       throw error;
     }
+  }
+
+  async agents(): Promise<unknown> {
+    return this.getJson<unknown>("/api/agents");
+  }
+
+  async recap(): Promise<unknown> {
+    try {
+      return await this.getJson<unknown>("/api/chronicle/recap");
+    } catch (error) {
+      if (error instanceof HttpError && (error.status === 404 || error.status === 405)) return null;
+      throw error;
+    }
+  }
+
+  async story(): Promise<unknown> {
+    try {
+      return await this.getJson<unknown>("/api/chronicle/arcs");
+    } catch (error) {
+      if (error instanceof HttpError && (error.status === 404 || error.status === 405)) return null;
+      throw error;
+    }
+  }
+
+  sendVote(text: string): boolean {
+    const socket = this.socket;
+    if (socket === null || socket.readyState !== WebSocket.OPEN || text.length > 200) return false;
+    socket.send(text);
+    return true;
   }
 
   async chronicle(): Promise<ChronicleEntry[]> {
@@ -189,12 +227,35 @@ export class LiveConnection {
         this.end(notice);
         return;
       }
-      if (!isSpectatorMessage(parsed)) {
+      const kind = typeof parsed === "object" && parsed !== null ? (parsed as { type?: unknown }).type : undefined;
+      if (kind === "agents") {
+        this.handlers.onAgents?.((parsed as { agents?: unknown }).agents);
+        return;
+      }
+      if (kind === "agent_notice") {
+        this.handlers.onAgentNotice?.(parsed);
+        return;
+      }
+      if (kind === "poll" || kind === "poll_result" || kind === "vote_result") {
+        this.handlers.onPoll?.(parsed);
+        return;
+      }
+      const shape = spectatorMessageKind(parsed);
+      if (shape === "unknown") return;
+      if (shape === "malformed") {
         this.reportMalformed();
         return;
       }
-      if (parsed.type === "terrain") this.handlers.onTerrain(normalizeTerrain(parsed.terrain as TerrainView));
-      else this.handlers.onFrame(parsed.frame);
+      const spectator = parsed as SpectatorMessage;
+      if (spectator.type === "terrain") {
+        this.lastFrame = null;
+        this.decoder.reset();
+        this.handlers.onTerrain(normalizeTerrain(spectator.terrain as TerrainView));
+        return;
+      }
+      const filled = this.readFrame(spectator as unknown as Record<string, unknown>);
+      this.lastFrame = filled;
+      this.handlers.onFrame(filled as unknown as Frame);
     };
     socket.onclose = () => {
       if (this.disposed) return;
@@ -214,6 +275,32 @@ export class LiveConnection {
     };
   }
 
+  private readFrame(message: Record<string, unknown>): Record<string, unknown> {
+    const raw = message.frame as Record<string, unknown>;
+    if (message.compact === true) {
+      const { frame, gaps } = this.decoder.decodeCompact(raw);
+      if (gaps.length > 0) this.repair();
+      return frame;
+    }
+    if (message.first === true) return { ...this.decoder.acceptFull(raw), first: true };
+    return fillFrameDelta(this.lastFrame, raw);
+  }
+
+  private repair(now: number = Date.now()): void {
+    if (this.repairing || this.disposed || now - this.lastRepairAt < REPAIR_INTERVAL_MS) return;
+    this.repairing = true;
+    this.lastRepairAt = now;
+    void this.getJson<unknown>("/api/frame")
+      .then((body) => {
+        if (this.disposed || !isLiveFrame(body)) return;
+        this.decoder.adoptCold(body as unknown as Record<string, unknown>);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        this.repairing = false;
+      });
+  }
+
   private reportMalformed(): void {
     if (this.warnedMalformed) return;
     this.warnedMalformed = true;
@@ -222,7 +309,7 @@ export class LiveConnection {
 
   private scheduleReconnect(): void {
     if (this.disposed || this.ended || this.reconnectTimer !== null) return;
-    const delay = Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** this.reconnectAttempts);
+    const delay = reconnectDelay(this.reconnectAttempts);
     this.reconnectAttempts += 1;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;

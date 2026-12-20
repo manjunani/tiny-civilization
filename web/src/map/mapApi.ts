@@ -7,6 +7,9 @@ export interface MapControls {
   viewSize(): { width: number; height: number };
   screenPointOfTile(x: number, y: number): { x: number; y: number } | null;
   guidePoint(): { x: number; y: number } | null;
+  citizenScreenPoint(id: number): { x: number; y: number } | null;
+  captureFrame(draw: (canvas: HTMLCanvasElement) => void): boolean;
+  centerTile(): { x: number; y: number } | null;
 }
 
 let lastManualMoveAt = Number.NEGATIVE_INFINITY;
@@ -53,5 +56,14 @@ export const mapApi = {
   },
   guidePoint(): { x: number; y: number } | null {
     return current?.guidePoint() ?? null;
+  },
+  citizenScreenPoint(id: number): { x: number; y: number } | null {
+    return current?.citizenScreenPoint(id) ?? null;
+  },
+  captureFrame(draw: (canvas: HTMLCanvasElement) => void): boolean {
+    return current?.captureFrame(draw) ?? false;
+  },
+  centerTile(): { x: number; y: number } | null {
+    return current?.centerTile() ?? null;
   },
 };

@@ -1,0 +1,140 @@
+.share-card {
+  position: relative;
+  display: inline-flex;
+}
+
+.share-card__menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  display: flex;
+  gap: 6px;
+  padding: 6px;
+  white-space: nowrap;
+}
+
+.share-card__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-chip, 4px);
+  background: none;
+  color: var(--text-faint, #67676f);
+  cursor: pointer;
+}
+
+.share-card__icon:hover,
+.share-card__icon:focus-visible,
+.share-card__icon[aria-expanded="true"] {
+  color: var(--accent, #2563eb);
+  background: var(--accent-soft, #eff4ff);
+}
+
+.events__item {
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.events__item > .event {
+  flex: 1;
+  min-width: 0;
+}
+
+.events__item > .share-card {
+  flex: none;
+  margin-top: 2px;
+}
+
+.way-of-life {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 19px;
+}
+
+.recap-show__overline {
+  margin: 0 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.75;
+}
+
+.recap-show__slide {
+  min-height: 72px;
+  animation: recap-slide-in 0.35s ease-out;
+}
+
+.recap-show[data-reduced-motion="true"] .recap-show__slide,
+.recap-show[data-reduced-motion="true"] {
+  animation: none;
+}
+
+.recap-show__bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.recap-show__dots {
+  display: flex;
+  flex: 1;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.recap-show__dot {
+  flex: 1;
+}
+
+.recap-show__dot button {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.recap-show__dot button::before {
+  content: "";
+  position: absolute;
+  inset: 6px 0;
+  border-radius: 2px;
+  background: currentColor;
+  opacity: 0.2;
+}
+
+.recap-show__fill {
+  position: absolute;
+  inset: 6px 0;
+  border-radius: 2px;
+  background: var(--accent, #2563eb);
+  transform-origin: left center;
+}
+
+@keyframes recap-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .recap-show__slide {
+    animation: none;
+  }
+}

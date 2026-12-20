@@ -1,0 +1,116 @@
+.saga-inspector {
+  display: contents;
+}
+
+.saga-titles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.saga-card-buttons {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 8px;
+}
+
+.saga-quote {
+  margin: 6px 0 2px;
+  padding: 6px 10px;
+  border-left: 3px solid #2563eb;
+  background: rgba(37, 99, 235, 0.06);
+  font-style: italic;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.saga-road {
+  color: #2563eb;
+  font-weight: 600;
+}
+
+.saga-senses {
+  display: grid;
+  gap: 4px;
+  margin: 4px 0 6px;
+  padding: 0;
+  list-style: none;
+}
+
+.saga-senses li {
+  display: grid;
+  grid-template-columns: 84px 1fr;
+  gap: 8px;
+  line-height: 1.4;
+}
+
+.saga-senses__kind {
+  font-family: "Geist Mono Variable", "Geist Mono", ui-monospace, monospace;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  opacity: 0.7;
+  padding-top: 2px;
+}
+
+.saga-drift {
+  display: grid;
+  grid-template-columns: 44px 1fr;
+  gap: 2px 8px;
+  margin: 6px 0 0;
+}
+
+.saga-drift dt {
+  font-family: "Geist Mono Variable", "Geist Mono", ui-monospace, monospace;
+  font-size: 11px;
+  text-transform: uppercase;
+  opacity: 0.7;
+  padding-top: 2px;
+}
+
+.saga-drift dd {
+  margin: 0;
+  font-style: italic;
+  overflow-wrap: anywhere;
+}
+
+.saga-drift dd[data-now="true"] {
+  color: #2563eb;
+}
+
+.saga-doctrine {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-style: italic;
+  overflow-wrap: anywhere;
+}
+
+.saga-council {
+  margin: 4px 0 8px;
+  line-height: 1.5;
+}
+
+.saga-token {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.saga-token textarea {
+  width: 100%;
+  min-height: 64px;
+  resize: vertical;
+  font-family: "Geist Mono Variable", "Geist Mono", ui-monospace, monospace;
+  font-size: 11px;
+  word-break: break-all;
+}
+
+.saga-token__error {
+  color: #b91c1c;
+  font-size: 12px;
+}
