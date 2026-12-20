@@ -7,6 +7,7 @@ import { traceKey, useStoryStore } from "../storyStore";
 import { contentHeight, pageCovers, pageFor, rowHeightAt, rowTop, visibleRange, type RowLayout } from "../virtual";
 import { choicePhrase, whyLine } from "../why";
 import { tickLabel } from "./Timeline";
+import { useThrottledCiv } from "../../sim/useThrottled";
 
 const ROW_HEIGHT = 30;
 const BAR_HEIGHT = 18;
@@ -51,8 +52,8 @@ function Filters() {
   const filters = useStoryStore((state) => state.filters);
   const setFilters = useStoryStore((state) => state.setFilters);
   const pinned = useStoryStore((state) => state.pinned);
-  const citizens = useCivStore((state) => state.frame?.citizens);
-  const settlements = useCivStore((state) => state.frame?.settlements);
+  const citizens = useThrottledCiv((state) => state.frame?.citizens);
+  const settlements = useThrottledCiv((state) => state.frame?.settlements);
   const names = useCivStore((state) => state.citizenNames);
   const sortedCitizens = useMemo(
     () => (citizens ?? []).map((citizen) => ({ id: citizen.id, name: citizen.name ?? names[citizen.id] ?? `#${citizen.id}` })).sort((a, b) => a.name.localeCompare(b.name)),

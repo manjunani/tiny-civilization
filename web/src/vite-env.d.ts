@@ -3,3 +3,5 @@ interface ImportMetaEnv {
 }
 
 declare const __CIV_WASM_BYTES__: number;
+declare const __CIV_WASM_HASH__: string;
+declare const __EARTH_ASSETS_HASH__: string;

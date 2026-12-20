@@ -11,6 +11,7 @@ import { advanceCaptions, captionsFromEvents, EMPTY_QUEUE, enqueueCaptions, type
 import { agentBugText, overlayFacts } from "./facts";
 import { dimBars, insideRect, overlayLayout, type Rect, type Size } from "./layout";
 import "./broadcast.css";
+import { useThrottledCiv } from "../sim/useThrottled";
 
 const CAPTION_STEP_MS = 250;
 const MINIMAP_NATURAL_WIDTH = 230;
@@ -45,8 +46,8 @@ function useBigCaptions(enabled: boolean): CaptionQueue {
       return;
     }
     const unsubscribe = useCivStore.subscribe((state, previous) => {
-      if (state.fresh === previous.fresh || state.fresh.events.length === 0) return;
-      const captions = captionsFromEvents(state.fresh.events);
+      if (state.fresh === previous.fresh || state.fresh.shown.length === 0) return;
+      const captions = captionsFromEvents(state.fresh.shown);
       if (captions.length > 0) setQueue((current) => enqueueCaptions(current, captions, performance.now()));
     });
     const timer = setInterval(() => setQueue((current) => advanceCaptions(current, performance.now())), CAPTION_STEP_MS);
@@ -162,11 +163,11 @@ export default function BroadcastLayer() {
   const caption = useDirectorStore((state) => state.caption);
   const bigCaptions = useDirectorStore((state) => state.bigCaptions);
   const recording = useDirectorStore((state) => state.recording);
-  const frame = useCivStore((state) => state.frame);
+  const frame = useThrottledCiv((state) => state.frame);
   const mode = useCivStore((state) => state.mode);
   const seed = useCivStore((state) => state.seed);
   const names = useCivStore((state) => state.citizenNames);
-  const events = useCivStore((state) => state.events);
+  const events = useThrottledCiv((state) => state.events);
   const selectedId = useCivStore((state) => state.selectedId);
   const following = useCivStore((state) => state.following);
   const view = useViewSize();

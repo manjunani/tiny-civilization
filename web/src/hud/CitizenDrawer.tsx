@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ShareCardButton } from "../cards/ShareCardButton";
 import { sim } from "../sim/controller";
 import { POLICY_LABELS, POLICY_ORDER } from "../sim/scenarios";
@@ -23,6 +23,21 @@ import { BalanceBar, MagnitudeBar } from "../ui/Meter";
 import { citizenSentence } from "./sentences";
 
 type Tab = "life" | "ties" | "house" | "mind" | "family";
+
+function useAfterPaint(key: number): boolean {
+  const [readyFor, setReadyFor] = useState<number | null>(null);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const frame = requestAnimationFrame(() => {
+      timer = setTimeout(() => setReadyFor(key), 0);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      if (timer !== null) clearTimeout(timer);
+    };
+  }, [key]);
+  return readyFor === key;
+}
 const TAB_LABELS: Record<Tab, string> = { life: "Life", ties: "Ties", house: "House", mind: "Mind", family: "Family" };
 const TAB_ORDER: readonly Tab[] = ["life", "ties", "house", "mind", "family"];
 
@@ -245,6 +260,7 @@ export function CitizenDrawer({ selectedId }: { selectedId: number }) {
     settlementId === null ? undefined : state.frame?.settlements.find((entry) => entry.id === settlementId),
   );
   const [tab, setTab] = useState<Tab>("life");
+  const painted = useAfterPaint(selectedId);
   const houseId = useCivStore((state) => (state.detail?.id === selectedId ? state.detail.house : null) ?? summary?.house ?? null);
   const houseName = useCivStore((state) => {
     const fromDetail = state.detail?.id === selectedId ? state.detail.house_name : null;
@@ -284,7 +300,7 @@ export function CitizenDrawer({ selectedId }: { selectedId: number }) {
         <h2 id="drawer-title" className="drawer__sentence">
           {sentence}
         </h2>
-        {summary && <WhyLine citizen={selectedId} />}
+        {summary && painted && <WhyLine citizen={selectedId} />}
         <div className="drawer__actions">
           <button
             type="button"
@@ -323,7 +339,7 @@ export function CitizenDrawer({ selectedId }: { selectedId: number }) {
         ))}
       </div>
       <div className="drawer__body" role="tabpanel" id="drawer-panel" aria-labelledby={`drawer-tab-${tab}`}>
-        {detail ? (
+        {detail && painted ? (
           tab === "life" ? (
             <LifeTab detail={detail} />
           ) : tab === "ties" ? (

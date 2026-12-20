@@ -331,21 +331,49 @@ export class SmoothSurface {
   }
 }
 
+const PAINT_BAND_PX = 64;
+
 export class SmoothPainter implements MapPainter {
   readonly smooth = true;
   readonly chunks: TerrainChunk[];
   private readonly surface: SmoothSurface;
   private readonly columns: number;
+  private nextChunk = 0;
+  private nextBand = 0;
 
   constructor(
     readonly terrain: TerrainView,
     assets: EarthAssets,
     tiles: readonly number[] = terrain.tiles,
+    deferred = false,
   ) {
     this.surface = new SmoothSurface(terrain, assets, rasterizeMasks(assets, terrain.width, terrain.height), tiles);
     this.columns = chunkGrid(terrain.width, terrain.height).columns;
     this.chunks = chunkRects(terrain.width, terrain.height).map(createTerrainChunk);
-    for (const chunk of this.chunks) this.paintRect(chunk, 0, 0, chunk.rect.width * TILE_PX, chunk.rect.height * TILE_PX);
+    if (!deferred) this.paintFor(Number.POSITIVE_INFINITY);
+  }
+
+  get painted(): boolean {
+    return this.nextChunk >= this.chunks.length;
+  }
+
+  paintFor(budgetMs: number): boolean {
+    const started = performance.now();
+    while (this.nextChunk < this.chunks.length) {
+      const chunk = this.chunks[this.nextChunk] as TerrainChunk;
+      const width = chunk.rect.width * TILE_PX;
+      const height = chunk.rect.height * TILE_PX;
+      const top = this.nextBand * PAINT_BAND_PX;
+      this.paintRect(chunk, 0, top, width, Math.min(height, top + PAINT_BAND_PX));
+      if (top + PAINT_BAND_PX >= height) {
+        this.nextChunk += 1;
+        this.nextBand = 0;
+      } else {
+        this.nextBand += 1;
+      }
+      if (performance.now() - started >= budgetMs) break;
+    }
+    return this.painted;
   }
 
   get width(): number {

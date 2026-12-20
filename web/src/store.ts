@@ -11,7 +11,7 @@ import {
   type OriginState,
 } from "./origin/slice";
 import type { FieldGrid, FieldKind, OrganismDetail, OriginFrameView, OriginSettings, OriginTree } from "./origin/types";
-import { eventTier, MAX_TOASTS, tierEvents } from "./sim/eventTiers";
+import { eventTier, FAST_SPEED_THRESHOLD, MAX_TOASTS, tierEvents } from "./sim/eventTiers";
 import { appendToEventLog, EVENT_LOG_CAP, withdrawDepartedWords } from "./sim/merge";
 import { resolveColdLists, type ColdState } from "./sim/coldLists";
 import { DEFAULT_SPEED, type PlaySpeed } from "./sim/time";
@@ -102,7 +102,20 @@ export interface Toast {
 
 export interface FreshBatch {
   events: CivEvent[];
+  shown: CivEvent[];
   nonce: number;
+}
+
+export const FAST_SHOWN_CAP = 12;
+
+export function shownEvents(events: CivEvent[], fast: boolean): CivEvent[] {
+  if (!fast) return events;
+  const tiered = tierEvents(events);
+  const firsts = tiered.filter((entry) => entry.tier === 1);
+  const room = Math.max(0, FAST_SHOWN_CAP - firsts.length);
+  const seconds = room > 0 ? tiered.filter((entry) => entry.tier === 2).slice(-room) : [];
+  const keep = new Set<CivEvent>(firsts.slice(-FAST_SHOWN_CAP).concat(seconds).map((entry) => entry.event));
+  return events.filter((event) => keep.has(event));
 }
 
 export type SealState =
@@ -442,7 +455,7 @@ export const useCivStore = create<CivState>()((set, get) => ({
   coldLists: null,
   events: [],
   history: [],
-  fresh: { events: [], nonce: 0 },
+  fresh: { events: [], shown: [], nonce: 0 },
   catchUpThrough: null,
   selectedId: null,
   selectedSettlement: null,
@@ -508,7 +521,7 @@ export const useCivStore = create<CivState>()((set, get) => ({
       coldLists: null,
       events: [],
       history: [],
-      fresh: { events: [], nonce: ++freshCounter },
+      fresh: { events: [], shown: [], nonce: ++freshCounter },
       catchUpThrough: null,
       selectedId: null,
       selectedSettlement: null,
@@ -545,11 +558,12 @@ export const useCivStore = create<CivState>()((set, get) => ({
     const live = state.mode === "live";
     const fresh = freshEvents(state.events, frame.events);
     const shown = withoutCatchUpMoments(fresh, state.catchUpThrough);
+    const fast = state.playing && state.speed >= FAST_SPEED_THRESHOLD;
     set({
       frame,
       coldLists: cold.state,
       events: withdrawDepartedWords(appendToEventLog(state.events, frame.events, EVENT_LOG_CAP), live ? fresh : []),
-      fresh: shown.length > 0 ? { events: shown, nonce: ++freshCounter } : state.fresh,
+      fresh: shown.length > 0 ? { events: shown, shown: shownEvents(shown, fast), nonce: ++freshCounter } : state.fresh,
       history: nextHistory(state.history, frame),
       departedAgents: live ? nextDepartedAgents(state.departedAgents, fresh, frame) : state.departedAgents,
       presence: fresh.length > 0 ? presenceFrom(state.presence, fresh, state.citizenNames, Date.now()) : state.presence,

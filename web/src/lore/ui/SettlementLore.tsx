@@ -7,6 +7,7 @@ import { exonymsFor } from "../exonyms";
 import { foodTabooLine, WONDER_LABELS, WONDER_PURPOSES, wondersOf, wonderStatus } from "../queries";
 import { ProphecyBoardView } from "./ProphecyBoard";
 import "../lore.css";
+import { useThrottledCiv } from "../../sim/useThrottled";
 
 const NO_WONDERS: Wonder[] = [];
 
@@ -76,7 +77,7 @@ function GuildItem({ guild }: { guild: Guild }) {
 export function SettlementLore({ settlement }: { settlement: Settlement }) {
   const allWonders = useCivStore((state) => state.frame?.wonders ?? NO_WONDERS);
   const hasProphecies = useCivStore((state) => (state.frame?.prophecies ?? []).some((prophecy) => prophecy.settlement === settlement.id));
-  const settlements = useCivStore((state) => state.frame?.settlements);
+  const settlements = useThrottledCiv((state) => state.frame?.settlements);
   const wonders = useMemo(() => wondersOf(allWonders, settlement.id), [allWonders, settlement.id]);
   const names = useMemo(() => exonymsFor(settlement, settlements ?? []), [settlement, settlements]);
   const guilds = settlement.guilds ?? [];

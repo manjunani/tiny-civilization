@@ -2,10 +2,10 @@ import { Application, CanvasSource, Container, Graphics, Sprite, Texture } from 
 import "pixi.js/unsafe-eval";
 import { CELL_PX, OriginLayer } from "../origin/map/originLayer";
 import { ORIGIN_SEASON_TICKS, ORIGIN_TILES_X, ORIGIN_TILES_Y } from "../origin/types";
-import { sim, TICKS_PER_YEAR } from "../sim/controller";
+import { setCameraMoving, sim, TICKS_PER_YEAR } from "../sim/controller";
 import { createEffectLimiter, effectAllowedAtSpeed, spokenText, tierEvents } from "../sim/eventTiers";
 import { dayNightShown, nextTickRate, skyTint, type TickRateSample } from "../sim/time";
-import type { ActiveDirective, CitizenDetail, Era, Frame, GridPoint, TerrainView } from "../sim/types";
+import type { ActiveDirective, CitizenDetail, Era, Frame, GridPoint, Settlement, TerrainView } from "../sim/types";
 import { useCivStore, type Camera, type InfluenceTool } from "../store";
 import { createSpriteAtlas, type SpriteAtlas } from "./atlas";
 import { coverClamp, fillZoom, shortestWrapTarget, wrapCopies, wrapValue } from "./camera";
@@ -37,9 +37,10 @@ import { applyPinch, pickRadiusFor, pinchStep, type ScreenPoint } from "./gestur
 import { LabelLayer } from "./labels";
 import { LoreLayer } from "./loreLayer";
 import { RealmLayer } from "./realmLayer";
+import { HerdLayer } from "./herdLayer";
 import { SagaLayer } from "./sagaLayer";
 import { leaderIds } from "./labelTiers";
-import { markManualMove, registerMapControls, releaseMapControls, type MapControls } from "./mapApi";
+import { emitCameraMove, markManualMove, registerMapControls, releaseMapControls, type MapControls } from "./mapApi";
 import { daysPerYear, maskStep, originYearPhase, phaseOfStep, seasonMask, yearPhase } from "./seasons";
 import { SettlementMarkers } from "./settlementMarkers";
 import { BLIGHT_COLOR, BUILDING_OUTLINE, DEEP_OCEAN, ERA_FOCUS_MS, MAP_BACKGROUND, PATH_COLOR, TARGET_COLOR, TILE_PX } from "./palette";
@@ -62,6 +63,9 @@ const PICK_RADIUS_SCREEN_PX = 10;
 const ORGANISM_PICK_SCREEN_PX = 12;
 const BLIGHT_RADIUS_TILES = 6;
 const IDLE_FRAME_MS = 1000 / 30;
+const CAMERA_EMIT_MS = 100;
+const CAMERA_SETTLE_MS = 160;
+const CAMERA_STORE_MAX_MS = 1000;
 const INERTIA_DECAY_MS = 260;
 const INERTIA_MIN_SPEED = 0.02;
 const FOLLOW_EASE = 0.16;
@@ -133,6 +137,7 @@ export class MapScene {
   private readonly lore = new LoreLayer();
   private readonly saga = new SagaLayer();
   private readonly realm = new RealmLayer();
+  private readonly herds = new HerdLayer();
   private hoverSettlement: number | null = null;
   private readonly markers = new SettlementMarkers();
   private readonly origin = new OriginLayer(ORIGIN_TILES_X, ORIGIN_TILES_Y);
@@ -173,7 +178,10 @@ export class MapScene {
   private lastTradeSignature = "";
   private relayBeams = 0;
   private openedOnOrigin = false;
-  private cameraSyncPending = false;
+  private cameraEmitAt = Number.NEGATIVE_INFINITY;
+  private cameraEmitTimer: ReturnType<typeof setTimeout> | null = null;
+  private cameraSettleTimer: ReturnType<typeof setTimeout> | null = null;
+  private cameraStoreAt = Number.NEGATIVE_INFINITY;
   private rafId = 0;
   private dirty = true;
   private ambient = false;
@@ -207,6 +215,7 @@ export class MapScene {
       this.lore.world,
       this.saga.world,
       this.realm.world,
+      this.herds.world,
       this.relayLayer,
       this.directiveLayer,
       this.pathLayer,
@@ -214,7 +223,7 @@ export class MapScene {
       this.effects.world,
       this.overlayLayer,
     );
-    this.overlay.addChild(this.nightLayer, this.markers.screen, this.saga.screen, this.labels.screen, this.citizens.screen, this.effects.screen);
+    this.overlay.addChild(this.nightLayer, this.markers.screen, this.saga.screen, this.labels.screen, this.herds.screen, this.citizens.screen, this.effects.screen);
     this.nightLayer.rect(0, 0, 1, 1).fill(0xffffff);
     this.nightLayer.visible = false;
     this.motionQuery = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
@@ -290,6 +299,10 @@ export class MapScene {
     this.destroyed = true;
     releaseMapControls(this.controls);
     if (this.rafId) cancelAnimationFrame(this.rafId);
+    this.cancelSmoothBuild();
+    if (this.cameraEmitTimer !== null) clearTimeout(this.cameraEmitTimer);
+    if (this.cameraSettleTimer !== null) clearTimeout(this.cameraSettleTimer);
+    setCameraMoving(false);
     this.unsubscribe?.();
     this.unsubscribeStory?.();
     this.motionQuery?.removeEventListener("change", this.onMotionChange);
@@ -302,6 +315,7 @@ export class MapScene {
     this.lore.destroy();
     this.saga.destroy();
     this.realm.destroy();
+    this.herds.destroy();
     this.markers.destroy();
     this.origin.destroy();
     this.coast.destroy();
@@ -355,10 +369,11 @@ export class MapScene {
     const screenRect = { left: 0, top: 0, right: view.width, bottom: view.height };
     const settlements = state.frame?.settlements ?? [];
     if (state.origin.active) this.origin.layout(this.camera, tier, view, this.wraps);
+    const settlementSets = this.settlementSetsFor(settlements);
     this.citizens.layout(now, this.camera, tier, state.selectedId, state.citizenNames, this.reducedMotion, view, {
-      settledHidden: far ? new Set(settlements.map((settlement) => settlement.id)) : null,
+      settledHidden: far ? settlementSets.ids : null,
       scaledWrapWidth: scaledWrap,
-      leaders: leaderIds(settlements),
+      leaders: settlementSets.leaders,
     });
     if (this.hoverCitizen !== null) {
       this.citizens.setHover(this.hoverCitizen, this.nameOf(this.hoverCitizen), now, this.camera, scaledWrap, view.width);
@@ -378,7 +393,8 @@ export class MapScene {
     this.coast.layout(this.camera.zoom, this.tween === null);
     this.lore.layout(far);
     this.saga.layout(this.camera, screenRect, tier === "near" && !state.origin.active, scaledWrap);
-    this.realm.layout(now, far, this.camera.zoom, this.reducedMotion);
+    this.realm.layout(now, far, this.camera.zoom);
+    this.herds.layout(this.camera, tier, scaledWrap, view.width);
     this.lore.drawRivalries(
       state.frame?.rivalries ?? [],
       (id) => this.citizens.positionOf(id, now),
@@ -387,7 +403,7 @@ export class MapScene {
       this.wraps ? this.worldSize().width : 0,
     );
     this.markers.layout(this.camera, screenRect, settlements, far && !state.origin.active, state.selectedSettlement, scaledWrap);
-    this.labels.layout(this.camera, screenRect, settlements, scaledWrap, this.hudRects(now));
+    this.labels.layout(this.camera, screenRect, settlements, scaledWrap, this.hudRects(now), this.cameraSettleTimer === null);
     this.drawPath(state, now);
     if (state.frame) this.tickRate = nextTickRate(state.mode === "live" ? this.tickRate : null, state.frame.tick, now);
     const sky = state.frame && dayNightShown(state.mode, state.speed, this.tickRate?.rate ?? null) ? skyTint(state.frame.tick) : null;
@@ -401,6 +417,16 @@ export class MapScene {
     this.dirty = false;
     this.lastRenderAt = now;
     this.ambient = effectsActive || relayPulse || (state.following && state.selectedId !== null);
+  }
+
+  private settlementSets: { source: readonly Settlement[]; ids: Set<number>; leaders: ReturnType<typeof leaderIds> } | null = null;
+
+  private settlementSetsFor(settlements: readonly Settlement[]): { ids: Set<number>; leaders: ReturnType<typeof leaderIds> } {
+    const cached = this.settlementSets;
+    if (cached && cached.source === settlements) return cached;
+    const next = { source: settlements, ids: new Set(settlements.map((settlement) => settlement.id)), leaders: leaderIds(settlements) };
+    this.settlementSets = next;
+    return next;
   }
 
   private captureFrame(draw: (canvas: HTMLCanvasElement) => void): boolean {
@@ -468,7 +494,6 @@ export class MapScene {
 
   private attachStore(): void {
     const initial = useCivStore.getState();
-    if (initial.smoothMap) this.requestEarthAssets();
     this.syncOrigin(initial, null);
     if (initial.terrain) this.onTerrain(initial.terrain);
     if (initial.frame) this.onFrame(initial.frame, initial);
@@ -561,6 +586,7 @@ export class MapScene {
   }
 
   private onTerrain(terrain: TerrainView | null): void {
+    this.cancelSmoothBuild();
     this.terrain = terrain;
     this.citizens.clear();
     this.effects.clear();
@@ -568,6 +594,7 @@ export class MapScene {
     this.lore.clear();
     this.saga.clear();
     this.realm.clear();
+    this.herds.clear();
     this.hoverSettlement = null;
     this.lastBuildingsSignature = "";
     this.lastDirectivesSignature = "";
@@ -594,6 +621,7 @@ export class MapScene {
     }
     this.wraps = terrain.map === "Earth";
     this.mountPainter(terrain, terrain.tiles);
+    this.syncPainterMode();
     this.createSeasonMask(terrain);
     drawRivers(this.riverLayer, terrain, (x, y) => this.painter?.riverAt(x, y) ?? false);
     this.labels.setGeoLabels(terrain.labels);
@@ -607,6 +635,16 @@ export class MapScene {
     return assetsMatchTerrain(this.earthAssets, terrain) ? this.earthAssets : null;
   }
 
+  private requestEarthAssetsWhenIdle(): void {
+    this.earthAssetsRequested = true;
+    const start = () => {
+      this.earthAssetsRequested = false;
+      if (!this.destroyed) this.requestEarthAssets();
+    };
+    if (typeof requestIdleCallback === "function") requestIdleCallback(start, { timeout: 1500 });
+    else setTimeout(start, 200);
+  }
+
   private requestEarthAssets(): void {
     if (this.earthAssetsRequested) return;
     this.earthAssetsRequested = true;
@@ -617,31 +655,79 @@ export class MapScene {
     });
   }
 
+  private smoothBuild: { painter: SmoothPainter; cancel: () => void } | null = null;
+
+  private cancelSmoothBuild(): void {
+    this.smoothBuild?.cancel();
+    this.smoothBuild = null;
+  }
+
   private syncPainterMode(): void {
     const terrain = this.terrain;
     const painter = this.painter;
     if (!terrain || !painter) return;
-    if (painter.smooth === (this.smoothAssetsFor(terrain) !== null)) return;
-    this.mountPainter(terrain, painter.tileKinds);
-  }
-
-  private createPainter(terrain: TerrainView, tiles: readonly number[], assets: EarthAssets | null): MapPainter {
-    if (assets) {
+    const assets = this.smoothAssetsFor(terrain);
+    if (painter.smooth === (assets !== null)) {
+      this.cancelSmoothBuild();
+      return;
+    }
+    if (!assets) {
+      this.cancelSmoothBuild();
+      this.mountPainter(terrain, painter.tileKinds);
+      return;
+    }
+    if (this.smoothBuild) return;
+    let next: SmoothPainter;
+    try {
+      next = new SmoothPainter(terrain, assets, painter.tileKinds, true);
+    } catch (error) {
+      console.warn("Smooth map could not be painted; using classic tiles.", error);
+      return;
+    }
+    let handle = 0;
+    let cancelled = false;
+    const step = (deadline?: IdleDeadline) => {
+      handle = 0;
+      if (cancelled || this.destroyed) return;
+      const budget = deadline ? Math.max(4, Math.min(12, deadline.timeRemaining())) : 8;
+      let done: boolean;
       try {
-        return new SmoothPainter(terrain, assets, tiles);
+        done = next.paintFor(budget);
       } catch (error) {
         console.warn("Smooth map could not be painted; using classic tiles.", error);
+        this.smoothBuild = null;
+        return;
       }
-    }
-    return new TerrainPainter(terrain, tiles);
+      if (!done) {
+        schedule();
+        return;
+      }
+      this.smoothBuild = null;
+      if (this.terrain === terrain) this.mountPainter(terrain, next.tileKinds, next);
+    };
+    const schedule = () => {
+      handle = typeof requestIdleCallback === "function" ? requestIdleCallback(step, { timeout: 250 }) : window.setTimeout(() => step(), 16);
+    };
+    this.smoothBuild = {
+      painter: next,
+      cancel: () => {
+        cancelled = true;
+        if (handle === 0) return;
+        if (typeof cancelIdleCallback === "function") cancelIdleCallback(handle);
+        else clearTimeout(handle);
+      },
+    };
+    schedule();
   }
 
-  private mountPainter(terrain: TerrainView, tiles: readonly number[]): void {
+
+
+  private mountPainter(terrain: TerrainView, tiles: readonly number[], ready: MapPainter | null = null): void {
     this.terrainLayer.removeChildren().forEach((child) => child.destroy());
     this.winterLayer.removeChildren().forEach((child) => child.destroy());
     this.destroyChunkTextures();
     const assets = this.smoothAssetsFor(terrain);
-    const painter = this.createPainter(terrain, tiles, assets);
+    const painter = ready ?? new TerrainPainter(terrain, tiles);
     this.painter = painter;
     for (const chunk of painter.chunks) {
       this.chunkTextures.push(this.addChunkSprite(this.terrainLayer, chunk.canvas, chunk.rect.x, chunk.rect.y, painter.smooth));
@@ -757,6 +843,8 @@ export class MapScene {
 
   private onFrame(frame: Frame, state: StoreState): void {
     const now = performance.now();
+    if (!this.earthAssetsRequested && state.smoothMap) this.requestEarthAssetsWhenIdle();
+    if (this.smoothBuild && frame.tile_changes.length > 0) this.smoothBuild.painter.applyChanges(frame.tile_changes);
     if (this.painter && frame.tile_changes.length > 0) {
       const touched = this.painter.applyChanges(frame.tile_changes);
       for (const chunk of touched) {
@@ -776,6 +864,7 @@ export class MapScene {
     this.lore.update(frame);
     this.saga.update(frame);
     this.realm.update(frame, now, this.wraps && this.terrain ? this.terrain.width : null);
+    this.herds.update(frame.herds, frame.settlements, this.wraps && this.terrain ? this.terrain.width : null);
     this.citizens.update(frame.citizens, now, frame.houses ?? []);
     this.labels.setSettlements(frame.settlements);
     this.drawRelationsLayer(frame);
@@ -825,7 +914,7 @@ export class MapScene {
     for (const event of state.fresh.events) {
       if (event.kind === "AgentLeft" && event.citizens[0] !== undefined) this.effects.dropBubblesFor(event.citizens[0]);
     }
-    for (const { event, tier } of tierEvents(state.fresh.events)) {
+    for (const { event, tier } of tierEvents(state.fresh.shown)) {
       if ((event.kind === "AgentSaid" || (event.kind === "AgentsTalked" && /: ["“]/.test(event.text))) && event.citizens[0] !== undefined) {
         this.effects.addBubble(event.citizens[0], spokenText(event), now);
       }
@@ -964,13 +1053,45 @@ export class MapScene {
       if (frame) this.updateWeather(frame);
     }
     this.requestRender();
-    if (!this.cameraSyncPending) {
-      this.cameraSyncPending = true;
-      requestAnimationFrame(() => {
-        this.cameraSyncPending = false;
-        if (!this.destroyed) useCivStore.getState().setCamera(this.camera);
-      });
+    this.noteCameraMove();
+  }
+
+  private noteCameraMove(): void {
+    const now = performance.now();
+    if (this.cameraSettleTimer === null) {
+      setCameraMoving(true);
+      if (now - this.cameraStoreAt >= CAMERA_STORE_MAX_MS) this.cameraStoreAt = now;
+    } else {
+      clearTimeout(this.cameraSettleTimer);
     }
+    this.cameraSettleTimer = setTimeout(() => this.settleCamera(), CAMERA_SETTLE_MS);
+    if (now - this.cameraStoreAt >= CAMERA_STORE_MAX_MS) this.commitCamera(now);
+    if (now - this.cameraEmitAt >= CAMERA_EMIT_MS) {
+      this.cameraEmitAt = now;
+      emitCameraMove(this.camera);
+    } else if (this.cameraEmitTimer === null) {
+      this.cameraEmitTimer = setTimeout(() => {
+        this.cameraEmitTimer = null;
+        if (this.destroyed) return;
+        this.cameraEmitAt = performance.now();
+        emitCameraMove(this.camera);
+      }, CAMERA_EMIT_MS - (now - this.cameraEmitAt));
+    }
+  }
+
+  private commitCamera(now: number): void {
+    this.cameraStoreAt = now;
+    if (!this.destroyed) useCivStore.getState().setCamera(this.camera);
+  }
+
+  private settleCamera(): void {
+    this.cameraSettleTimer = null;
+    if (this.destroyed) return;
+    setCameraMoving(false);
+    this.commitCamera(performance.now());
+    emitCameraMove(this.camera);
+    this.cameraEmitAt = performance.now();
+    this.requestRender();
   }
 
   private measure(): ViewSize {
@@ -1319,6 +1440,8 @@ export class MapScene {
       this.requestRender();
     }
     const hoveredSettlement = hovered === null ? (this.markers.pick(point.x, point.y) ?? this.labels.pickSettlement(point.x, point.y)) : null;
+    const herd = hovered === null && hoveredSettlement === null ? this.herds.pick(this.camera, point.x, point.y, this.scaledWrapWidth(), this.viewSize().width, zoomTier(TILE_PX * this.camera.zoom)) : null;
+    if (this.herds.setHovered(herd)) this.requestRender();
     if (hoveredSettlement !== this.hoverSettlement) {
       this.hoverSettlement = hoveredSettlement;
       this.labels.setHovered(hoveredSettlement);
@@ -1369,6 +1492,7 @@ export class MapScene {
       this.labels.setHovered(null);
       this.requestRender();
     }
+    if (this.herds.setHovered(null)) this.requestRender();
   };
 
   private readonly onWheel = (event: WheelEvent): void => {

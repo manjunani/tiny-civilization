@@ -1,4 +1,4 @@
-import type { BuildingKind, Era, Occupation } from "../sim/types";
+import type { BuildingKind, Era, HerdKind, Occupation } from "../sim/types";
 
 export const TILE_PX = 8;
 
@@ -97,7 +97,6 @@ export const FLOOD_COLOR = 0x38bdf8;
 export const FIRE_COLOR = 0xf97316;
 export const QUAKE_COLOR = 0x78350f;
 export const DROUGHT_COLOR = 0xd97706;
-export const HERD_COLOR = 0xe7e5e4;
 export const CRADLE_COLOR = 0xfbbf24;
 export const WAR_COLOR = 0xdc2626;
 export const ALLY_COLOR = 0x3b82f6;
@@ -122,3 +121,12 @@ export function mixColor(a: number, b: number, t: number): number {
   const bl = Math.round((a & 0xff) * (1 - clamp) + (b & 0xff) * clamp);
   return (r << 16) | (g << 8) | bl;
 }
+
+export const HERD_MUTED: Readonly<Record<HerdKind, number>> = {
+  Aurochs: 0x6b4f3a,
+  Goats: 0x9c9080,
+  Reindeer: 0x8a7258,
+  Horses: 0x8c6a4a,
+  Bison: 0x5a4636,
+  Llamas: 0xa89272,
+};

@@ -12,9 +12,13 @@ import { useCivStore, type InfluenceTool, type WorldSettings } from "../store";
 import { bindStoryPost, cancelStoryRequests, handleStoryMessage, isStoryMessage, observeStoryFrame } from "../story/storyController";
 import { useStoryStore } from "../story/storyStore";
 import { chronicleFileName, chronicleToMarkdown } from "./chronicle";
-import { LiveConnection, normalizeBaseUrl } from "./live";
+import type { LiveConnection } from "./live";
+import { normalizeBaseUrl } from "./liveUrl";
+import { importWithRetry } from "../ui/importWithRetry";
 import { LIVE_SERVER, liveUrlRefusal } from "./liveServer";
 import { normalizeAgentRoll } from "./agentHistory";
+import { FrameDecoder } from "./frameWire";
+import { takeCivWasm } from "./wasmPrefetch";
 import { mergeFrames } from "./merge";
 import { normalizeFrame } from "./normalize";
 import { PlaybackBuffer, type PlaybackSpeed } from "./playback";
@@ -118,6 +122,7 @@ export function parseSeed(input: string): number | null {
 
 let worker: Worker | null = null;
 let live: LiveConnection | null = null;
+let liveAttempt = 0;
 let lastInspectAt = 0;
 let inspectInFlight = false;
 let originInspectCounter = 0;
@@ -152,6 +157,47 @@ let rollTimer: ReturnType<typeof setInterval> | null = null;
 let recapAsked = false;
 
 const store = () => useCivStore.getState();
+const frameDecoder = new FrameDecoder();
+const CAMERA_MOVING_POST_MS = 100;
+const HIDDEN_POST_MS = 500;
+let cameraMoving = false;
+let ackFrame = 0;
+
+function framePace(): number {
+  if (typeof document !== "undefined" && document.visibilityState === "hidden") return HIDDEN_POST_MS;
+  return cameraMoving ? CAMERA_MOVING_POST_MS : 0;
+}
+
+function sendPace(): void {
+  if (store().mode === "local") post({ type: "pace", intervalMs: framePace() });
+}
+
+export function setCameraMoving(moving: boolean): void {
+  if (moving === cameraMoving) return;
+  cameraMoving = moving;
+  sendPace();
+}
+
+if (typeof document !== "undefined") document.addEventListener("visibilitychange", sendPace);
+
+function acknowledgeFrame(seq: number): void {
+  const target = worker;
+  if (!target) return;
+  if (ackFrame !== 0) cancelAnimationFrame(ackFrame);
+  ackFrame = requestAnimationFrame(() => {
+    ackFrame = 0;
+    if (worker === target) target.postMessage({ type: "frameAck", seq } satisfies MainToWorker);
+  });
+}
+
+function applyLocalFrame(frame: Frame): void {
+  const state = store();
+  checkSavedVersion(frame.sim_version);
+  state.applyFrame(frame);
+  observeStoryFrame(frame);
+  cosmosController.observeFrame(frame, frame.tick / TICKS_PER_YEAR);
+  refreshSelectedDetail();
+}
 
 function post(message: MainToWorker): void {
   worker?.postMessage(message);
@@ -212,6 +258,7 @@ function staleForOrigin(message: WorkerToMain): boolean {
       return !originActive || awaitingOriginReady;
     case "terrain":
     case "frame":
+    case "frameWire":
     case "inspect":
       return originActive;
     default:
@@ -257,12 +304,18 @@ function handleWorkerMessage(message: WorkerToMain): void {
       }
       return;
     case "frame":
-      checkSavedVersion(message.frame.sim_version);
-      state.applyFrame(message.frame);
-      observeStoryFrame(message.frame);
-      cosmosController.observeFrame(message.frame, message.frame.tick / TICKS_PER_YEAR);
-      refreshSelectedDetail();
+      applyLocalFrame(message.frame);
       return;
+    case "frameWire": {
+      const frame = frameDecoder.decode(message.wire);
+      if (frame === null) {
+        post({ type: "frameResync" });
+        return;
+      }
+      applyLocalFrame(frame);
+      acknowledgeFrame(message.wire.seq);
+      return;
+    }
     case "inspect":
       inspectInFlight = false;
       state.setDetail(message.detail);
@@ -349,6 +402,12 @@ function ensureWorker(): Worker {
     store().setFatalError(`Simulation worker crashed: ${event.message || "unknown error"}`);
   };
   worker = created;
+  frameDecoder.reset();
+  created.postMessage({ type: "pace", intervalMs: framePace() } satisfies MainToWorker);
+  void takeCivWasm().then((bytes) => {
+    if (worker !== created) return;
+    created.postMessage({ type: "wasmBytes", bytes } satisfies MainToWorker, bytes ? [bytes] : []);
+  });
   return created;
 }
 
@@ -444,6 +503,7 @@ function requestLocalChronicle(): Promise<ChronicleEntry[]> {
 }
 
 function stopLive(): void {
+  liveAttempt += 1;
   live?.dispose();
   live = null;
   bindPollSender(null);
@@ -569,6 +629,48 @@ function requestInspect(citizenId: number): void {
     .finally(() => {
       inspectInFlight = false;
     });
+}
+
+function connectLive(Connection: typeof LiveConnection, baseUrl: string): void {
+  const connection = new Connection(baseUrl, {
+    onTerrain: (terrain) => {
+      if (live !== connection) return;
+      resetLiveMoments();
+      store().setTerrain(terrain);
+    },
+    onFrame: (frame) => {
+      if (live !== connection) return;
+      if ((frame as unknown as { first?: unknown }).first === true) store().markCatchUp(frame.events ?? []);
+      playback.push(normalizeFrame(frame), performance.now());
+      pumpPlayback();
+    },
+    onStatus: (status) => {
+      if (live === connection) store().setConnection(status);
+    },
+    onError: (message) => {
+      if (live === connection) store().pushNotice(message);
+    },
+    onNotice: (message) => {
+      if (live === connection) store().pushNotice(message, "calm");
+    },
+    onAgents: (roll) => {
+      if (live === connection) store().setAgentRoll(normalizeAgentRoll(roll));
+    },
+    onAgentNotice: (notice) => {
+      if (live === connection) store().noteAgentNotice(notice);
+    },
+    onPoll: (message) => {
+      if (live === connection) usePollStore.getState().receive(message);
+    },
+  });
+  live = connection;
+  bindPollSender((text) => live === connection && connection.sendVote(text));
+  playback.reset();
+  playback.setSpeed(store().playbackSpeed);
+  playbackTimer = setInterval(pumpPlayback, PLAYBACK_PUMP_MS);
+  rollTimer = setInterval(() => void refreshAgentRoll(connection), AGENT_ROLL_REFRESH_MS);
+  void refreshAgentRoll(connection);
+  void connection.start();
 }
 
 export const sim = {
@@ -784,45 +886,17 @@ export const sim = {
     state.resetWorld();
     state.setLiveUrl(baseUrl);
     state.setPlaying(false);
-    const connection = new LiveConnection(baseUrl, {
-      onTerrain: (terrain) => {
-        if (live !== connection) return;
-        resetLiveMoments();
-        store().setTerrain(terrain);
-      },
-      onFrame: (frame) => {
-        if (live !== connection) return;
-        if ((frame as unknown as { first?: unknown }).first === true) store().markCatchUp(frame.events ?? []);
-        playback.push(normalizeFrame(frame), performance.now());
-        pumpPlayback();
-      },
-      onStatus: (status) => {
-        if (live === connection) store().setConnection(status);
-      },
-      onError: (message) => {
-        if (live === connection) store().pushNotice(message);
-      },
-      onNotice: (message) => {
-        if (live === connection) store().pushNotice(message, "calm");
-      },
-      onAgents: (roll) => {
-        if (live === connection) store().setAgentRoll(normalizeAgentRoll(roll));
-      },
-      onAgentNotice: (notice) => {
-        if (live === connection) store().noteAgentNotice(notice);
-      },
-      onPoll: (message) => {
-        if (live === connection) usePollStore.getState().receive(message);
-      },
-    });
-    live = connection;
-    bindPollSender((text) => live === connection && connection.sendVote(text));
-    playback.reset();
-    playback.setSpeed(store().playbackSpeed);
-    playbackTimer = setInterval(pumpPlayback, PLAYBACK_PUMP_MS);
-    rollTimer = setInterval(() => void refreshAgentRoll(connection), AGENT_ROLL_REFRESH_MS);
-    void refreshAgentRoll(connection);
-    void connection.start();
+    state.setConnection("connecting");
+    const attempt = liveAttempt;
+    importWithRetry(() => import("./live"))
+      .then((module) => {
+        if (attempt === liveAttempt && store().mode === "live") connectLive(module.LiveConnection, baseUrl);
+      })
+      .catch((error: unknown) => {
+        if (attempt !== liveAttempt) return;
+        store().setConnection("error");
+        store().pushNotice(`The live view could not load: ${error instanceof Error ? error.message : String(error)}`);
+      });
   },
 
   setPlaybackSpeed(speed: PlaybackSpeed): void {

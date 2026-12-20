@@ -4,6 +4,7 @@ import type { WorldStory } from "../../sim/types";
 import { useCivStore } from "../../store";
 import { annalRows, arcCards, eraBands, normalizeWorldStory, type JumpTarget, type StoryPlaces, type TextPart } from "../story";
 import "./saga-story.css";
+import { useThrottledCiv } from "../../sim/useThrottled";
 
 const REFRESH_MS = 15000;
 const NO_PLACES: StoryPlaces = { events: [], citizens: [], settlements: [], houses: [] };
@@ -43,8 +44,8 @@ function JumpButton({ target, label }: { target: JumpTarget | null; label: strin
 }
 
 function usePlaces(): StoryPlaces {
-  const frame = useCivStore((state) => state.frame);
-  const events = useCivStore((state) => state.events);
+  const frame = useThrottledCiv((state) => state.frame);
+  const events = useThrottledCiv((state) => state.events);
   return useMemo(
     () => (frame ? { events, citizens: frame.citizens, settlements: frame.settlements, houses: frame.houses ?? [] } : { ...NO_PLACES, events }),
     [frame, events],

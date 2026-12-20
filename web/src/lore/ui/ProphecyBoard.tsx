@@ -4,6 +4,7 @@ import type { Prophecy, ProphecyStatus } from "../../sim/types";
 import { useCivStore } from "../../store";
 import { boardSize, prophecyBoard } from "../queries";
 import "../lore.css";
+import { useThrottledCiv } from "../../sim/useThrottled";
 
 const NO_PROPHECIES: Prophecy[] = [];
 const COLUMN_LIMIT = 6;
@@ -32,7 +33,7 @@ function ProphecyItem({ prophecy, showPlace }: { prophecy: Prophecy; showPlace: 
 
 export function ProphecyBoardView({ settlementId = null, className }: { settlementId?: number | null; className?: string }) {
   const prophecies = useCivStore((state) => state.frame?.prophecies ?? NO_PROPHECIES);
-  const settlements = useCivStore((state) => state.frame?.settlements);
+  const settlements = useThrottledCiv((state) => state.frame?.settlements);
   const board = useMemo(() => prophecyBoard(prophecies, settlementId), [prophecies, settlementId]);
   const placeName = (prophecy: Prophecy): string | null => {
     if (settlementId !== null || prophecy.settlement === null) return null;

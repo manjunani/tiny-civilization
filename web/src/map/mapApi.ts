@@ -22,7 +22,25 @@ export function lastManualMove(): number {
   return lastManualMoveAt;
 }
 
+export interface CameraView {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
 let current: MapControls | null = null;
+const cameraListeners = new Set<(camera: CameraView) => void>();
+
+export function onCameraMove(listener: (camera: CameraView) => void): () => void {
+  cameraListeners.add(listener);
+  return () => {
+    cameraListeners.delete(listener);
+  };
+}
+
+export function emitCameraMove(camera: CameraView): void {
+  for (const listener of cameraListeners) listener(camera);
+}
 
 export function registerMapControls(controls: MapControls): void {
   current = controls;

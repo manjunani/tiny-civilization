@@ -1,11 +1,12 @@
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from "react";
-import { mapApi } from "../map/mapApi";
+import { mapApi, onCameraMove, type CameraView } from "../map/mapApi";
 import { FALLBACK_CITIZEN_COLOR, OCCUPATION_COLORS, TILE_PX, TILE_STYLES, UNKNOWN_TILE_STYLE, hexColor } from "../map/palette";
 import { useCivStore } from "../store";
 
 const MAX_WIDTH = 220;
 const MAX_HEIGHT = 120;
 const MINIMAP_WATER = 0x143a5e;
+const MINIMAP_REDRAW_MS = 100;
 
 export function minimapScale(width: number, height: number): number {
   if (width <= 0 || height <= 0) return 1;
@@ -37,8 +38,12 @@ export function Minimap() {
   useEffect(() => {
     if (!terrain) return;
     let raf = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let drawnAt = Number.NEGATIVE_INFINITY;
+    let camera: CameraView = useCivStore.getState().camera;
     const draw = () => {
       raf = 0;
+      drawnAt = performance.now();
       const canvas = overlayRef.current;
       const ctx = canvas?.getContext("2d");
       if (!canvas || !ctx) return;
@@ -54,7 +59,6 @@ export function Minimap() {
         ctx.fillRect(citizen.x * scale - 1, citizen.y * scale - 1, 2, 2);
       }
       const view = mapApi.viewSize();
-      const camera = state.camera;
       const worldTile = TILE_PX * camera.zoom;
       const left = (-camera.x / worldTile) * scale;
       const top = (-camera.y / worldTile) * scale;
@@ -65,15 +69,31 @@ export function Minimap() {
       ctx.strokeRect(Math.round(left) + 0.5, Math.round(top) + 0.5, Math.max(4, width), Math.max(4, height));
     };
     const schedule = () => {
-      if (raf === 0) raf = requestAnimationFrame(draw);
+      if (raf !== 0 || timer !== null) return;
+      const wait = MINIMAP_REDRAW_MS - (performance.now() - drawnAt);
+      if (wait <= 0) {
+        raf = requestAnimationFrame(draw);
+        return;
+      }
+      timer = setTimeout(() => {
+        timer = null;
+        if (raf === 0) raf = requestAnimationFrame(draw);
+      }, wait);
     };
     schedule();
     const unsubscribe = useCivStore.subscribe((state, previous) => {
+      if (state.camera !== previous.camera) camera = state.camera;
       if (state.camera !== previous.camera || state.frame !== previous.frame) schedule();
+    });
+    const stopCamera = onCameraMove((next) => {
+      camera = next;
+      schedule();
     });
     return () => {
       unsubscribe();
+      stopCamera();
       if (raf) cancelAnimationFrame(raf);
+      if (timer !== null) clearTimeout(timer);
     };
   }, [terrain]);
 

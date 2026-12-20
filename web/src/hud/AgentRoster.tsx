@@ -4,6 +4,7 @@ import { sim } from "../sim/controller";
 import { useCivStore } from "../store";
 import { formatGoal } from "../ui/format";
 import { PassportTokenBox } from "../saga/ui/PassportToken";
+import { useThrottledCiv } from "../sim/useThrottled";
 
 const COPIED_MS = 2000;
 
@@ -32,7 +33,7 @@ function useCopy(): [string | null, (key: string, text: string) => void] {
 function Invitation() {
   const liveUrl = useCivStore((state) => state.liveUrl);
   const roll = useCivStore((state) => state.agentRoll);
-  const events = useCivStore((state) => state.events);
+  const events = useThrottledCiv((state) => state.events);
   const quiet = useMemo(() => departureText(lastDeparture(roll, events)), [roll, events]);
   const [copied, copy] = useCopy();
   const prompt = agentPrompt(liveUrl);
@@ -59,7 +60,7 @@ function statusFor(roll: readonly AgentEntry[], citizenId: number): AgentEntry |
 }
 
 export function AgentRoster() {
-  const citizens = useCivStore((state) => state.frame?.citizens);
+  const citizens = useThrottledCiv((state) => state.frame?.citizens);
   const names = useCivStore((state) => state.citizenNames);
   const selectedId = useCivStore((state) => state.selectedId);
   const departed = useCivStore((state) => state.departedAgents);

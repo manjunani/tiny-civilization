@@ -19,6 +19,7 @@ import {
 import "../../lore/lore.css";
 import "./saga-inspector.css";
 import { importWithRetry } from "../../ui/importWithRetry";
+import { useThrottledCiv } from "../../sim/useThrottled";
 
 const NO_CITIZENS: CitizenSummary[] = [];
 const NO_SETTLEMENTS: Settlement[] = [];
@@ -96,8 +97,8 @@ function yearsOf(memoryTick: number): string {
 }
 
 export function CitizenSaga({ detail }: { detail: CitizenDetail }) {
-  const events = useCivStore((state) => state.events);
-  const citizens = useCivStore((state) => state.frame?.citizens ?? NO_CITIZENS);
+  const events = useThrottledCiv((state) => state.events);
+  const citizens = useThrottledCiv((state) => state.frame?.citizens ?? NO_CITIZENS);
   const settlements = useCivStore((state) => state.frame?.settlements ?? NO_SETTLEMENTS);
   const writings = useCivStore((state) => state.frame?.writings ?? NO_WRITINGS);
   const councils = useCivStore((state) => state.frame?.councils ?? NO_COUNCILS);

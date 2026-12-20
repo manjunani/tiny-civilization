@@ -12,6 +12,7 @@ import {
 import { useCivStore } from "../store";
 import { clampPercent } from "./format";
 import { Icon } from "./Icon";
+import { useThrottledCiv } from "../sim/useThrottled";
 
 const NO_DIRECTIVES: ActiveDirective[] = [];
 
@@ -60,7 +61,7 @@ function boundedInteger(value: string, min: number, max: number, fallback: numbe
 }
 
 function IssueForm({ activeCount }: { activeCount: number }) {
-  const settlements = useCivStore((state) => state.frame?.settlements);
+  const settlements = useThrottledCiv((state) => state.frame?.settlements);
   const technologies = useCivStore((state) => state.frame?.stats.technologies);
   const ready = useCivStore((state) => state.connection === "ready");
   const tool = useCivStore((state) => state.tool);

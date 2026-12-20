@@ -1,6 +1,6 @@
 import { Container, Text, TextStyle } from "pixi.js";
 import type { GeoLabel, Settlement } from "../sim/types";
-import { settlementLabelsVisible, visibleGeoLabels, wrappedWorldToScreen, zoomTier, type CameraLike, type ScreenRect } from "./geo";
+import { settlementLabelsVisible, visibleGeoLabels, wrappedWorldToScreen, zoomTier, type CameraLike, type ScreenRect, type ZoomTier } from "./geo";
 import { settlementLabelText } from "../lore/exonyms";
 import { placeLabels, type LabelCandidate } from "./labelPlacement";
 import { TILE_PX } from "./palette";
@@ -59,6 +59,32 @@ function displayName(label: GeoLabel): string {
   return label.kind === "Ocean" || label.kind === "Region" ? label.name.toUpperCase() : label.name;
 }
 
+interface PlacedLabel {
+  text: Text;
+  worldX: number;
+  worldY: number;
+  offsetX: number;
+  offsetY: number;
+}
+
+interface PlacementMemo {
+  tier: ZoomTier;
+  x: number;
+  y: number;
+  zoom: number;
+  settlementsKey: string;
+  reserved: readonly ScreenRect[];
+  viewWidth: number;
+  viewHeight: number;
+  placed: PlacedLabel[];
+}
+
+function settlementsKeyOf(settlements: readonly Settlement[], hovered: number | null): string {
+  let key = hovered === null ? "" : `h${hovered}`;
+  for (const settlement of settlements) key += `|${settlement.id}:${settlement.x}:${settlement.y}:${settlement.population}`;
+  return key;
+}
+
 export class LabelLayer {
   readonly screen = new Container();
   private readonly geoLayer = new Container();
@@ -68,6 +94,7 @@ export class LabelLayer {
   private labels: readonly GeoLabel[] = [];
   private settlements: readonly Settlement[] = [];
   private hovered: number | null = null;
+  private memo: PlacementMemo | null = null;
 
   constructor() {
     this.screen.addChild(this.geoLayer, this.settlementLayer);
@@ -77,15 +104,18 @@ export class LabelLayer {
     for (const text of this.geoTexts.values()) text.destroy();
     this.geoTexts.clear();
     this.labels = labels;
+    this.memo = null;
   }
 
   setHovered(id: number | null): void {
     if (id === this.hovered) return;
     this.hovered = id;
+    this.memo = null;
     this.setSettlements(this.settlements);
   }
 
   setSettlements(settlements: readonly Settlement[]): void {
+    if (settlements === this.settlements && this.memo !== null) return;
     this.settlements = settlements;
     const alive = new Set<number>();
     for (const settlement of settlements) {
@@ -99,24 +129,47 @@ export class LabelLayer {
         this.settlementLayer.addChild(label);
       } else if (existing.text !== text) {
         existing.text = text;
+        this.memo = null;
       }
     }
     for (const [id, label] of this.settlementTexts) {
       if (alive.has(id)) continue;
       label.destroy();
       this.settlementTexts.delete(id);
+      this.memo = null;
     }
   }
 
-  layout(camera: CameraLike, view: ScreenRect, settlements: readonly Settlement[], scaledWrapWidth = 0, reserved: readonly ScreenRect[] = []): void {
+  layout(camera: CameraLike, view: ScreenRect, settlements: readonly Settlement[], scaledWrapWidth = 0, reserved: readonly ScreenRect[] = [], settled = true): void {
     const tier = zoomTier(TILE_PX * camera.zoom);
     const viewWidth = view.right - view.left;
+    const viewHeight = view.bottom - view.top;
+    const memo = this.memo;
+    if (memo !== null && memo.tier === tier) {
+      if (!settled) {
+        this.follow(memo, camera, scaledWrapWidth, viewWidth);
+        return;
+      }
+      const sameCamera = memo.x === camera.x && memo.y === camera.y && memo.zoom === camera.zoom && memo.viewWidth === viewWidth && memo.viewHeight === viewHeight;
+      if (sameCamera && memo.reserved === reserved && memo.settlementsKey === settlementsKeyOf(settlements, this.hovered)) return;
+    }
+    this.place(camera, view, settlements, scaledWrapWidth, reserved, tier, viewWidth, viewHeight);
+  }
+
+  private follow(memo: PlacementMemo, camera: CameraLike, scaledWrapWidth: number, viewWidth: number): void {
+    for (const entry of memo.placed) {
+      const point = wrappedWorldToScreen(camera, entry.worldX, entry.worldY, scaledWrapWidth, viewWidth);
+      entry.text.position.set(Math.round(point.x + entry.offsetX), Math.round(point.y + entry.offsetY));
+    }
+  }
+
+  private place(camera: CameraLike, view: ScreenRect, settlements: readonly Settlement[], scaledWrapWidth: number, reserved: readonly ScreenRect[], tier: ZoomTier, viewWidth: number, viewHeight: number): void {
     const visible = new Set(visibleGeoLabels(this.labels, camera, TILE_PX, view, scaledWrapWidth));
     for (const [label, text] of this.geoTexts) {
       if (visible.has(label)) continue;
-      text.destroy();
-      this.geoTexts.delete(label);
+      text.visible = false;
     }
+    const anchors = new Map<Text, { worldX: number; worldY: number; x: number; y: number }>();
     const candidates: LabelCandidate<Text>[] = [];
     for (const label of visible) {
       let text = this.geoTexts.get(label);
@@ -126,7 +179,10 @@ export class LabelLayer {
         this.geoTexts.set(label, text);
         this.geoLayer.addChild(text);
       }
-      const point = wrappedWorldToScreen(camera, (label.x + 0.5) * TILE_PX, (label.y + 0.5) * TILE_PX, scaledWrapWidth, viewWidth);
+      const worldX = (label.x + 0.5) * TILE_PX;
+      const worldY = (label.y + 0.5) * TILE_PX;
+      const point = wrappedWorldToScreen(camera, worldX, worldY, scaledWrapWidth, viewWidth);
+      anchors.set(text, { worldX, worldY, x: point.x, y: point.y });
       candidates.push({
         key: text,
         x: point.x,
@@ -144,7 +200,10 @@ export class LabelLayer {
       for (const settlement of settlements) {
         const label = this.settlementTexts.get(settlement.id);
         if (!label) continue;
-        const point = wrappedWorldToScreen(camera, (settlement.x + 0.5) * TILE_PX, settlement.y * TILE_PX - 5, scaledWrapWidth, viewWidth);
+        const worldX = (settlement.x + 0.5) * TILE_PX;
+        const worldY = settlement.y * TILE_PX - 5;
+        const point = wrappedWorldToScreen(camera, worldX, worldY, scaledWrapWidth, viewWidth);
+        anchors.set(label, { worldX, worldY, x: point.x, y: point.y });
         candidates.push({
           key: label,
           x: point.x,
@@ -159,11 +218,25 @@ export class LabelLayer {
     }
     const placed = placeLabels(candidates, view, 3, reserved);
     const shown = new Set<Text>();
+    const remembered: PlacedLabel[] = [];
     for (const entry of placed) {
       shown.add(entry.key);
       entry.key.position.set(Math.round(entry.x), Math.round(entry.y));
+      const anchor = anchors.get(entry.key);
+      if (anchor) remembered.push({ text: entry.key, worldX: anchor.worldX, worldY: anchor.worldY, offsetX: entry.x - anchor.x, offsetY: entry.y - anchor.y });
     }
     for (const candidate of candidates) candidate.key.visible = shown.has(candidate.key);
+    this.memo = {
+      tier,
+      x: camera.x,
+      y: camera.y,
+      zoom: camera.zoom,
+      settlementsKey: settlementsKeyOf(settlements, this.hovered),
+      reserved,
+      viewWidth,
+      viewHeight,
+      placed: remembered,
+    };
   }
 
   pickSettlement(screenX: number, screenY: number): number | null {
@@ -179,6 +252,7 @@ export class LabelLayer {
   }
 
   clear(): void {
+    this.memo = null;
     this.setGeoLabels([]);
     this.settlements = [];
     this.hovered = null;

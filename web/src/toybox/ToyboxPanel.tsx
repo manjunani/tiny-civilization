@@ -13,6 +13,7 @@ import { MAX_REEL_YEARS } from "./highlights";
 import { useToyboxStore, type ToyboxTab } from "./toyboxStore";
 import "./toybox.css";
 import { importWithRetry } from "../ui/importWithRetry";
+import { useThrottledCiv } from "../sim/useThrottled";
 
 const TABS: readonly { id: ToyboxTab; label: string }[] = [
   { id: "reel", label: "Reel" },
@@ -264,7 +265,7 @@ function GalleryTab() {
 function DailyTab() {
   const today = useMemo(() => dailyChallenge(new Date()), []);
   const run = useToyboxStore((state) => state.daily);
-  const frame = useCivStore((state) => state.frame);
+  const frame = useThrottledCiv((state) => state.frame);
   const seed = useCivStore((state) => state.seed);
   const local = useCivStore((state) => state.mode === "local");
   const [busy, setBusy] = useState(false);

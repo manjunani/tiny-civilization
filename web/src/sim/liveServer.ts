@@ -1,4 +1,4 @@
-import { normalizeBaseUrl } from "./live";
+import { normalizeBaseUrl } from "./liveUrl";
 
 export const DEV_LIVE_URL = "http://localhost:8787";
 

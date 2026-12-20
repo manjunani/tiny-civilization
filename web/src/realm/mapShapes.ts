@@ -127,3 +127,11 @@ export function herdOffsets(herd: Pick<Herd, "id" | "size">): { dx: number; dy: 
 export function caravanHeads(people: number): number {
   return Math.max(1, Math.min(3, Math.round(people)));
 }
+
+export function herdLabel(herd: Pick<Herd, "kind" | "size" | "tamed_by">, settlements: readonly Pick<Settlement, "id" | "name">[]): string {
+  const animal = herd.kind === "Goats" || herd.kind === "Horses" || herd.kind === "Llamas" ? herd.kind.slice(0, -1).toLowerCase() : herd.kind.toLowerCase();
+  if (herd.tamed_by === null) return `Wild ${animal} herd (${herd.size})`;
+  const owner = settlements.find((settlement) => settlement.id === herd.tamed_by)?.name;
+  const title = animal.charAt(0).toUpperCase() + animal.slice(1);
+  return owner ? `${title} herd tamed by ${owner} (${herd.size})` : `Tamed ${animal} herd (${herd.size})`;
+}

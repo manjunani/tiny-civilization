@@ -8,6 +8,7 @@ import { useCivStore } from "../store";
 import { answerLabel, describeAnswer } from "./format";
 import { Icon } from "./Icon";
 import { countdownText, netStartExplanation, nextQuestionText, oracleAnswerTick } from "./netStatus";
+import { useThrottledCiv } from "../sim/useThrottled";
 
 const NO_QUESTIONS: NetQuestion[] = [];
 const NO_TECH: string[] = [];
@@ -31,7 +32,7 @@ function QuestionRow({ question, now, agentsPresent, patience }: { question: Net
       ? null
       : (state.frame?.settlements.find((entry) => entry.id === question.settlement)?.name ?? null),
   );
-  const events = useCivStore((state) => state.events);
+  const events = useThrottledCiv((state) => state.events);
   const lookups = useCeremonyLookups();
   const pin = useCeremonyStore((state) => state.pin);
   const ceremony = useMemo(() => (hasCeremony(question) ? ceremonyView(question, now, events, lookups) : null), [question, now, events, lookups]);

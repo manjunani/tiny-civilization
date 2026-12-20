@@ -3,6 +3,7 @@ import { tierEvents } from "../../sim/eventTiers";
 import { TICKS_PER_DAY } from "../../sim/time";
 import { useCivStore } from "../../store";
 import { useStoryStore, type TickWindow } from "../storyStore";
+import { useThrottledCiv } from "../../sim/useThrottled";
 
 const WIDTH = 1000;
 const HEIGHT = 120;
@@ -31,7 +32,7 @@ function clamp(value: number, min: number, max: number): number {
 
 export function Timeline() {
   const history = useCivStore((state) => state.history);
-  const events = useCivStore((state) => state.events);
+  const events = useThrottledCiv((state) => state.events);
   const now = useCivStore((state) => state.frame?.tick ?? 0);
   const window = useStoryStore((state) => state.window);
   const setWindow = useStoryStore((state) => state.setWindow);

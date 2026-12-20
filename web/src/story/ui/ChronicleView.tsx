@@ -7,6 +7,7 @@ import { chronicleRows, matchChronicleEvent } from "../chronicleText";
 import { ProphecyBoardView } from "../../lore/ui/ProphecyBoard";
 import { EpicsBoard } from "../../realm/ui/EpicsBoard";
 import { textParts } from "../../saga/story";
+import { useThrottledCiv } from "../../sim/useThrottled";
 
 const REFRESH_MS = 15000;
 
@@ -43,7 +44,7 @@ export function ChronicleView() {
   const mode = useCivStore((state) => state.mode);
   const connection = useCivStore((state) => state.connection);
   const hasFrame = useCivStore((state) => state.frame !== null);
-  const events = useCivStore((state) => state.events);
+  const events = useThrottledCiv((state) => state.events);
   const [load, setLoad] = useState<ChronicleLoad>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => {

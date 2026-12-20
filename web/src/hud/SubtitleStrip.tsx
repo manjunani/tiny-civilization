@@ -3,11 +3,12 @@ import { fetchChronicle } from "../sim/controller";
 import { useCivStore } from "../store";
 import { latestChronicleLine } from "../story/chronicleText";
 import { subtitleFor } from "../ui/subtitle";
+import { useThrottledCiv } from "../sim/useThrottled";
 
 const CHRONICLE_REFRESH_MS = 30_000;
 
 export function SubtitleStrip() {
-  const events = useCivStore((state) => state.events);
+  const events = useThrottledCiv((state) => state.events);
   const hasFrame = useCivStore((state) => state.frame !== null);
   const [chronicleLine, setChronicleLine] = useState<string | null>(null);
   const subtitle = useMemo(() => subtitleFor(events, chronicleLine), [events, chronicleLine]);

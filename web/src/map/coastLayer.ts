@@ -9,6 +9,16 @@ const LAKE_ALPHA = 0.45;
 const RIVER_ALPHA = 0.9;
 const CACHE_LIMIT = 6;
 const FORCE_REBUILD_BUCKETS = 4;
+const IDLE_FALLBACK_MS = 120;
+
+function whenIdle(task: () => void): () => void {
+  if (typeof requestIdleCallback === "function") {
+    const handle = requestIdleCallback(task, { timeout: 1000 });
+    return () => cancelIdleCallback(handle);
+  }
+  const handle = setTimeout(task, IDLE_FALLBACK_MS);
+  return () => clearTimeout(handle);
+}
 
 interface StrokeGroup {
   kind: StrokeKind;
@@ -31,6 +41,7 @@ export class CoastLayer {
   private groups: StrokeGroup[] = [];
   private readonly cache = new Map<number, Graphics>();
   private bucket: number | null = null;
+  private cancelIdle: (() => void) | null = null;
 
   constructor() {
     this.world.visible = false;
@@ -74,6 +85,25 @@ export class CoastLayer {
       this.trimCache(bucket);
     }
     graphics.visible = true;
+    this.prebuildNeighbours(bucket);
+  }
+
+  private prebuildNeighbours(bucket: number): void {
+    this.cancelIdle?.();
+    this.cancelIdle = null;
+    const wanted = [bucket + 1, bucket - 1].filter((candidate) => !this.cache.has(candidate));
+    const next = wanted[0];
+    if (next === undefined) return;
+    this.cancelIdle = whenIdle(() => {
+      this.cancelIdle = null;
+      if (this.bucket !== bucket || this.groups.length === 0 || this.cache.has(next)) return;
+      const graphics = this.build(bucketZoom(next));
+      graphics.visible = false;
+      this.cache.set(next, graphics);
+      this.world.addChild(graphics);
+      this.trimCache(bucket);
+      this.prebuildNeighbours(bucket);
+    });
   }
 
   private build(zoom: number): Graphics {
@@ -108,6 +138,8 @@ export class CoastLayer {
   }
 
   private clearCache(): void {
+    this.cancelIdle?.();
+    this.cancelIdle = null;
     for (const graphics of this.cache.values()) graphics.destroy();
     this.cache.clear();
     this.bucket = null;

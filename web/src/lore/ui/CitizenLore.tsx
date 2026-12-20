@@ -7,6 +7,7 @@ import { citizenBonds } from "../normalize";
 import { houseById, houseRivalries, houseView } from "../queries";
 import { otherSide, rivalsOf } from "../rivalryLines";
 import "../lore.css";
+import { useThrottledCiv } from "../../sim/useThrottled";
 
 const NO_HOUSES: House[] = [];
 const NO_RIVALRIES: Rivalry[] = [];
@@ -37,9 +38,9 @@ export function HouseTab({ detail }: { detail: CitizenDetail }) {
   const bonds = citizenBonds(detail);
   const summaryHouse = useCivStore((state) => state.frame?.citizens.find((citizen) => citizen.id === detail.id)?.house ?? null);
   const houses = useCivStore((state) => state.frame?.houses ?? NO_HOUSES);
-  const citizens = useCivStore((state) => state.frame?.citizens ?? NO_CITIZENS);
+  const citizens = useThrottledCiv((state) => state.frame?.citizens ?? NO_CITIZENS);
   const rivalries = useCivStore((state) => state.frame?.rivalries ?? NO_RIVALRIES);
-  const settlements = useCivStore((state) => state.frame?.settlements);
+  const settlements = useThrottledCiv((state) => state.frame?.settlements);
   const houseId = bonds.house ?? summaryHouse;
   const house = houseById(houses, houseId);
   const view = useMemo(() => (house ? houseView(house, citizens, houses) : null), [house, citizens, houses]);

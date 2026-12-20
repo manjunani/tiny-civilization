@@ -6,7 +6,6 @@ import {
   groundSignature,
   hazardRadius,
   HERD_TINTS,
-  herdOffsets,
   nextGlides,
   roadsSignature,
   visibleHazards,
@@ -170,7 +169,6 @@ export class RealmLayer {
   private roadsRef: readonly RoadTile[] | null = null;
   private groundKey = "";
   private glides = new Map<number, Glide>();
-  private herds: readonly Herd[] = [];
   private letters: ReadonlySet<number> = NO_LETTERS;
   private writingsRef: unknown = null;
   private arrivedAt = 0;
@@ -201,7 +199,6 @@ export class RealmLayer {
     this.glides = nextGlides(this.glides, frame.caravans ?? [], t, worldWidth);
     if (this.arrivedAt > 0) this.glideMs = glideDuration(now - this.arrivedAt);
     this.arrivedAt = now;
-    this.herds = frame.herds ?? [];
     if (frame.writings !== this.writingsRef) {
       this.writingsRef = frame.writings;
       const places = letterPlaces(frame.writings ?? []);
@@ -214,28 +211,13 @@ export class RealmLayer {
     return now - this.arrivedAt < this.glideMs;
   }
 
-  layout(now: number, far: boolean, zoom: number, reducedMotion: boolean): void {
+  layout(now: number, far: boolean, zoom: number): void {
     this.ground.visible = true;
     const graphics = this.moving;
     graphics.clear();
-    if (this.glides.size === 0 && this.herds.length === 0) return;
+    if (this.glides.size === 0) return;
     const dot = Math.max(1.4, MIN_DOT_SCREEN_PX / Math.max(0.01, zoom));
     const t = this.arrivedAt === 0 ? 1 : Math.min(1, (now - this.arrivedAt) / this.glideMs);
-    for (const herd of this.herds) {
-      const cx = center(herd.x);
-      const cy = center(herd.y);
-      const tint = HERD_TINTS[herd.kind];
-      if (far) {
-        graphics.circle(cx, cy, dot * 1.6).fill({ color: tint, alpha: 0.9 }).stroke({ width: dot * 0.35, color: BUILDING_OUTLINE, alpha: 0.7 });
-        continue;
-      }
-      for (const offset of herdOffsets(herd)) {
-        const sway = reducedMotion ? 0 : Math.sin(now / 900 + offset.phase) * 0.18;
-        const x = cx + (offset.dx + sway) * TILE_PX;
-        const y = cy + offset.dy * TILE_PX;
-        graphics.ellipse(x, y, dot * 1.05, dot * 0.7).fill({ color: tint, alpha: 0.95 }).stroke({ width: dot * 0.25, color: BUILDING_OUTLINE, alpha: 0.6 });
-      }
-    }
     for (const glide of this.glides.values()) {
       const at = glidePosition(glide, t);
       const cx = center(at.x);
@@ -267,7 +249,6 @@ export class RealmLayer {
     this.roadsRef = null;
     this.groundKey = "";
     this.glides = new Map();
-    this.herds = [];
     this.letters = NO_LETTERS;
     this.writingsRef = null;
     this.arrivedAt = 0;

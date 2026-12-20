@@ -174,7 +174,7 @@ export function startDirectorRuntime(): () => void {
       home = null;
       if (skip) finishSkip("cancel");
     }
-    if (state.fresh !== previous.fresh && state.fresh.events.length > 0) onFresh(state.fresh.events);
+    if (state.fresh !== previous.fresh && state.fresh.shown.length > 0) onFresh(state.fresh.shown);
     if ((state.selectedId !== previous.selectedId && state.selectedId !== null) || (state.selectedSettlement !== previous.selectedSettlement && state.selectedSettlement !== null)) {
       lastSelectionAt = performance.now();
     }

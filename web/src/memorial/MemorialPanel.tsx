@@ -5,6 +5,7 @@ import { Icon } from "../ui/Icon";
 import { FamilyTree } from "./FamilyTree";
 import { buildGraves, groupGraves, notable, withCoreMarkers, type Grave } from "./graveyard";
 import "./memorial.css";
+import { useThrottledCiv } from "../sim/useThrottled";
 
 const ALL = "all";
 const NO_MARKERS: GraveMarker[] = [];
@@ -93,8 +94,8 @@ function RuinsView({ ruins }: { ruins: readonly Ruin[] }) {
 }
 
 export default function MemorialPanel({ onClose }: { onClose(): void }) {
-  const events = useCivStore((state) => state.events);
-  const settlements = useCivStore((state) => state.frame?.settlements);
+  const events = useThrottledCiv((state) => state.events);
+  const settlements = useThrottledCiv((state) => state.frame?.settlements);
   const markers = useCivStore((state) => state.frame?.graves ?? NO_MARKERS);
   const stones = useCivStore((state) => state.frame?.stones ?? NO_STONES);
   const ruins = useCivStore((state) => state.frame?.ruins ?? NO_RUINS);

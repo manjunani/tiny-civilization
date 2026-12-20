@@ -1,11 +1,11 @@
 import { useMemo } from "react";
 import { TECHNOLOGIES, type Settlement } from "../../sim/types";
-import { useCivStore } from "../../store";
 import { TRACE_CHOICES, TRACE_REASONS, type AlleleHistory, type TraceWindow } from "../contract";
 import { alleleColor } from "../dna";
 import { CHOICE_COLORS, REASON_COLORS, seriesColor } from "../queries";
 import { useStoryStore } from "../storyStore";
 import { choicePhrase } from "../why";
+import { useThrottledCiv } from "../../sim/useThrottled";
 
 const WIDTH = 480;
 const HEIGHT = 140;
@@ -121,7 +121,7 @@ function knownOf(settlement: Settlement): string[] {
 }
 
 function KnowledgeChart() {
-  const settlements = useCivStore((state) => state.frame?.settlements);
+  const settlements = useThrottledCiv((state) => state.frame?.settlements);
   const sorted = useMemo(() => (settlements ?? []).slice().sort((a, b) => knownOf(b).length - knownOf(a).length).slice(0, 12), [settlements]);
   return (
     <figure className="story-chart">

@@ -1,12 +1,27 @@
 import { describe, expect, it } from "vitest";
 import { bannerReaction, shouldRestore, slowMotionReaction, slowMotionTrigger } from "./directorRules";
 
-const base = { mode: "local" as const, playing: true, speed: 256, following: false, now: 60_000, lastManualMoveAt: 0 };
+const base = { mode: "local" as const, playing: true, speed: 256, following: false, now: 200_000, lastManualMoveAt: 0, kind: "EraReached" };
 
 describe("director on a tier-1 banner", () => {
-  it("slows Years and Ages to Days, not Live", () => {
+  it("slows Years and Ages to Days, not Live, for a rare moment", () => {
     expect(bannerReaction(base).slowTo).toBe(16);
     expect(bannerReaction({ ...base, speed: 64 }).slowTo).toBe(16);
+    expect(bannerReaction({ ...base, kind: "RungReached" }).slowTo).toBe(16);
+    expect(bannerReaction({ ...base, kind: "Singularity" }).slowTo).toBe(16);
+  });
+
+  it("keeps Years and Ages running for ordinary tier-1 banners", () => {
+    expect(bannerReaction({ ...base, kind: "Battle" }).slowTo).toBeNull();
+    expect(bannerReaction({ ...base, kind: "Omen" }).slowTo).toBeNull();
+    expect(bannerReaction({ ...base, kind: undefined }).slowTo).toBeNull();
+  });
+
+  it("slows at most once a minute and never right after the viewer picked a speed", () => {
+    expect(bannerReaction({ ...base, lastAutoSlowAt: 150_000 }).slowTo).toBeNull();
+    expect(bannerReaction({ ...base, lastAutoSlowAt: 130_000 }).slowTo).toBe(16);
+    expect(bannerReaction({ ...base, lastUserSpeedAt: 170_000 }).slowTo).toBeNull();
+    expect(bannerReaction({ ...base, lastUserSpeedAt: 130_000 }).slowTo).toBe(16);
   });
 
   it("leaves Days and Live alone", () => {
@@ -22,8 +37,8 @@ describe("director on a tier-1 banner", () => {
   it("moves the camera only when not following and not right after a manual pan", () => {
     expect(bannerReaction(base).moveCamera).toBe(true);
     expect(bannerReaction({ ...base, following: true }).moveCamera).toBe(false);
-    expect(bannerReaction({ ...base, lastManualMoveAt: 55_000 }).moveCamera).toBe(false);
-    expect(bannerReaction({ ...base, lastManualMoveAt: 50_000 }).moveCamera).toBe(true);
+    expect(bannerReaction({ ...base, lastManualMoveAt: 195_000 }).moveCamera).toBe(false);
+    expect(bannerReaction({ ...base, lastManualMoveAt: 190_000 }).moveCamera).toBe(true);
   });
 });
 
@@ -57,18 +72,28 @@ describe("slow motion on deaths and discoveries", () => {
     expect(slowMotionTrigger([{ kind: "FamineDilemma", drama: 8 }], weigh)).toBe(true);
   });
 
-  it("slows a fast local world to Live", () => {
-    expect(slowMotionReaction(context, true)).toBe(1);
+  it("slows a Days world to Live", () => {
     expect(slowMotionReaction({ ...context, speed: 16 }, true)).toBe(1);
   });
 
+  it("never slows Years or Ages for deaths and discoveries", () => {
+    expect(slowMotionReaction(context, true)).toBeNull();
+    expect(slowMotionReaction({ ...context, speed: 256 }, true)).toBeNull();
+  });
+
+  it("leaves a speed the viewer just picked alone", () => {
+    expect(slowMotionReaction({ ...context, speed: 16, lastUserSpeedAt: 70_000 }, true)).toBeNull();
+    expect(slowMotionReaction({ ...context, speed: 16, lastUserSpeedAt: 30_000 }, true)).toBe(1);
+  });
+
   it("stays out of the way when off, skipping, slow, paused, live or cooling down", () => {
-    expect(slowMotionReaction(context, false)).toBeNull();
-    expect(slowMotionReaction({ ...context, enabled: false }, true)).toBeNull();
-    expect(slowMotionReaction({ ...context, skipping: true }, true)).toBeNull();
-    expect(slowMotionReaction({ ...context, speed: 4 }, true)).toBeNull();
-    expect(slowMotionReaction({ ...context, playing: false }, true)).toBeNull();
-    expect(slowMotionReaction({ ...context, mode: "live" }, true)).toBeNull();
-    expect(slowMotionReaction({ ...context, lastSlowAt: 90_000 }, true)).toBeNull();
+    const days = { ...context, speed: 16 };
+    expect(slowMotionReaction(days, false)).toBeNull();
+    expect(slowMotionReaction({ ...days, enabled: false }, true)).toBeNull();
+    expect(slowMotionReaction({ ...days, skipping: true }, true)).toBeNull();
+    expect(slowMotionReaction({ ...days, speed: 4 }, true)).toBeNull();
+    expect(slowMotionReaction({ ...days, playing: false }, true)).toBeNull();
+    expect(slowMotionReaction({ ...days, mode: "live" }, true)).toBeNull();
+    expect(slowMotionReaction({ ...days, lastSlowAt: 90_000 }, true)).toBeNull();
   });
 });

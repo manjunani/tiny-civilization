@@ -6,6 +6,7 @@ import { EVENT_KINDS, type CivEvent, type EventKind } from "../sim/types";
 import { useCivStore } from "../store";
 import { splitWords } from "./format";
 import { Icon } from "./Icon";
+import { useThrottledCiv } from "../sim/useThrottled";
 
 const VISIBLE_ROWS = 300;
 
@@ -187,7 +188,7 @@ const EventRow = memo(function EventRow({ event }: { event: CivEvent }) {
 });
 
 export function EventLog({ onClose }: { onClose?: () => void }) {
-  const events = useCivStore((state) => state.events);
+  const events = useThrottledCiv((state) => state.events);
   const filter = useCivStore((state) => state.eventFilter);
   const setFilter = useCivStore((state) => state.setEventFilter);
 

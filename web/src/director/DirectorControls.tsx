@@ -8,6 +8,7 @@ import { HOLD_MS } from "./core";
 import { useDirectorStore, type DirectorPhase } from "./directorStore";
 import { eraBookmarks, type EraBookmark } from "./eraBookmarks";
 import "./director.css";
+import { useThrottledCiv } from "../sim/useThrottled";
 
 const CHRONICLE_REFRESH_MS = 15_000;
 
@@ -68,7 +69,7 @@ function useChronicle(enabled: boolean): ChronicleEntry[] {
 
 function EraBookmarks() {
   const hasFrame = useCivStore((state) => state.frame !== null);
-  const events = useCivStore((state) => state.events);
+  const events = useThrottledCiv((state) => state.events);
   const chronicle = useChronicle(hasFrame);
   const bookmarks = useMemo(() => eraBookmarks(chronicle, events), [chronicle, events]);
   return (

@@ -14,7 +14,7 @@ import { SubtitleStrip } from "./hud/SubtitleStrip";
 import { startGuide } from "./hud/TitleScreen";
 import { Banner } from "./hud/Banner";
 import { BottomBar } from "./hud/BottomBar";
-import { Drawer } from "./hud/Drawer";
+import { CitizenDrawer, Drawer, SettlementCard } from "./hud/Drawer";
 import { GuideCoach } from "./hud/GuideCoach";
 import { Ladder } from "./hud/Ladder";
 import { LogSheet } from "./hud/LogSheet";
@@ -24,7 +24,6 @@ import { TitleScreen } from "./hud/TitleScreen";
 import { Toasts } from "./hud/Toasts";
 import { TopLeft, TopRight } from "./hud/TopCorners";
 import { lab } from "./lab/labController";
-import { LabWorkspace } from "./lab/LabWorkspace";
 import { MapView } from "./map/MapView";
 import { NEAR_TILE_PX } from "./map/geo";
 import { lastManualMove, mapApi } from "./map/mapApi";
@@ -38,14 +37,13 @@ import { useCivStore } from "./store";
 import { GeneOverlayDriver } from "./story/ui/GeneOverlay";
 import { isDialogOpen } from "./ui/Dialog";
 import { FatalError, LoadingVeil } from "./ui/MapOverlays";
-import { OriginHud } from "./origin/hud/OriginHud";
 import { originSpeedForKey } from "./origin/slice";
 import { EscapeMoment } from "./ui/Moments";
 import { EndingHost } from "./saga/ui/EndingHost";
 import { ScenarioBrief } from "./saga/ui/ScenarioBrief";
-import { NewWorldDialog } from "./ui/NewWorldDialog";
 import { PanelBoundary, PanelLoading } from "./ui/PanelBoundary";
 import { importWithRetry } from "./ui/importWithRetry";
+import { preloadable, preloadWhenIdle } from "./ui/preloadable";
 import { NewVersionPrompt } from "./ui/NewVersionPrompt";
 import { useDirectorStore } from "./director/directorStore";
 import { StageHost } from "./studio/StageHost";
@@ -58,6 +56,24 @@ const TabletopView = lazy(() => importWithRetry(() => import("./tabletop/Tableto
 const StoryWorkspace = lazy(() => importWithRetry(() => import("./story/ui/StoryWorkspace")).then((module) => ({ default: module.StoryWorkspace })));
 const ExhibitViewer = lazy(() => importWithRetry(() => import("./toybox/ExhibitViewer")));
 const closeStory = () => useCivStore.getState().setStoryOpen(false);
+const OriginHud = preloadable(() => import("./origin/hud/OriginHud").then((module) => module.OriginHud));
+const LabWorkspace = preloadable(() => import("./lab/LabWorkspace").then((module) => module.LabWorkspace));
+const NewWorldDialog = preloadable(() => import("./ui/NewWorldDialog").then((module) => module.NewWorldDialog));
+
+function usePreloadAfterFirstFrame(): void {
+  useEffect(() => {
+    if (useCivStore.getState().frame !== null) {
+      preloadWhenIdle(CitizenDrawer, SettlementCard, NewWorldDialog);
+      return;
+    }
+    const unsubscribe = useCivStore.subscribe((state) => {
+      if (state.frame === null) return;
+      unsubscribe();
+      preloadWhenIdle(CitizenDrawer, SettlementCard, NewWorldDialog);
+    });
+    return unsubscribe;
+  }, []);
+}
 
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -298,6 +314,8 @@ export function App() {
   useKeyboardShortcuts();
   useBoot();
   useAutoFrameFirstSettlement();
+  usePreloadAfterFirstFrame();
+  const newWorldOpen = useCivStore((state) => state.newWorldOpen);
   const escaping = useCivStore((state) => state.escapeMoment !== null);
   const labOpen = useCivStore((state) => state.labOpen);
   const storyOpen = useCivStore((state) => state.storyOpen);
@@ -318,10 +336,20 @@ export function App() {
           <LoadingVeil />
           <FatalError />
         </main>
-        {normalHud && (originActive ? <OriginHud /> : <Hud />)}
+        {normalHud && (originActive ? (
+          <Suspense fallback={null}>
+            <OriginHud />
+          </Suspense>
+        ) : (
+          <Hud />
+        ))}
         <StageHost visible={hudAllowed && (!hudHidden || broadcasting)} />
         {hudAllowed && hudHidden && !broadcasting && <HudHiddenHint />}
-        <LabWorkspace />
+        {labOpen && (
+          <Suspense fallback={<div className="tabletop-loading">Opening the lab…</div>}>
+            <LabWorkspace />
+          </Suspense>
+        )}
         {storyOpen && (
           <PanelBoundary title="Story & Analysis" onClose={closeStory}>
             <Suspense fallback={<PanelLoading title="Story & Analysis" onClose={closeStory} />}>
@@ -330,7 +358,11 @@ export function App() {
           </PanelBoundary>
         )}
         <TitleScreen />
-        <NewWorldDialog />
+        {newWorldOpen && (
+          <Suspense fallback={null}>
+            <NewWorldDialog />
+          </Suspense>
+        )}
         {exhibitOpen && (
           <Suspense fallback={<div className="tabletop-loading">Opening the exhibit…</div>}>
             <ExhibitViewer />

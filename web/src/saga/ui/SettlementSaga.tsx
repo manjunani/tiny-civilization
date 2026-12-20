@@ -5,6 +5,7 @@ import { useCivStore } from "../../store";
 import { councilSeat, doctrineDrift, nameLookup } from "../society";
 import "../../lore/lore.css";
 import "./saga-inspector.css";
+import { useThrottledCiv } from "../../sim/useThrottled";
 
 const NO_INSTITUTIONS: Institution[] = [];
 const NO_COUNCILS: Council[] = [];
@@ -22,7 +23,7 @@ export function netCultureLines(settlement: Settlement): string[] {
 }
 
 function InstitutionItem({ institution }: { institution: Institution }) {
-  const events = useCivStore((state) => state.events);
+  const events = useThrottledCiv((state) => state.events);
   const drift = useMemo(() => doctrineDrift(institution, events), [institution, events]);
   const skill = institution.skill.length > 0 ? institution.skill.toLowerCase() : null;
   return (
@@ -62,7 +63,7 @@ function InstitutionItem({ institution }: { institution: Institution }) {
 export function SettlementSaga({ settlement }: { settlement: Settlement }) {
   const institutions = useCivStore((state) => state.frame?.institutions ?? NO_INSTITUTIONS);
   const councils = useCivStore((state) => state.frame?.councils ?? NO_COUNCILS);
-  const citizens = useCivStore((state) => state.frame?.citizens ?? NO_CITIZENS);
+  const citizens = useThrottledCiv((state) => state.frame?.citizens ?? NO_CITIZENS);
   const names = useCivStore((state) => state.citizenNames);
   const here = useMemo(() => institutions.filter((entry) => entry.settlement === settlement.id), [institutions, settlement.id]);
   const council = useMemo(() => {

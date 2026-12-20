@@ -55,7 +55,7 @@ describe("seed gallery", () => {
   });
 
   it("stamps seeds with the simulation version they were picked on", () => {
-    expect(CURATED_GALLERY.every((entry) => entry.simVersion === "5")).toBe(true);
+    expect(CURATED_GALLERY.every((entry) => entry.simVersion === "6")).toBe(true);
     const mine = parseGallery({ format: "tiny-civilization-gallery", version: 1, entries: [{ seed: 3, sim: 4 }, { seed: 4 }, { seed: 5, sim: "v 5!" }] });
     expect(mine.map((entry) => entry.simVersion)).toEqual(["4", null, null]);
     const again = parseGallery(JSON.parse(JSON.stringify(galleryFile(mine))));

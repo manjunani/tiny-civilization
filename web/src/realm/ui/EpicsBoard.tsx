@@ -3,6 +3,7 @@ import type { CivEvent, Settlement } from "../../sim/types";
 import { useCivStore } from "../../store";
 import { capitalize, CRAFT_WORDS } from "../queries";
 import "../realm.css";
+import { useThrottledCiv } from "../../sim/useThrottled";
 
 const NO_SETTLEMENTS: Settlement[] = [];
 const SHOWN = 8;
@@ -39,7 +40,7 @@ export function craftMoments(events: readonly CivEvent[], limit = SHOWN): CivEve
 
 export function EpicsBoard() {
   const settlements = useCivStore((state) => state.frame?.settlements ?? NO_SETTLEMENTS);
-  const events = useCivStore((state) => state.events);
+  const events = useThrottledCiv((state) => state.events);
   const rows = useMemo(() => epicRows(settlements), [settlements]);
   const moments = useMemo(() => craftMoments(events), [events]);
   if (rows.length === 0 && moments.length === 0) return null;

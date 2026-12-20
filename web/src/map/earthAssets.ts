@@ -244,7 +244,9 @@ export function loadEarthAssets(base: string = import.meta.env.BASE_URL): Promis
     return pending;
   }
   const root = base.endsWith("/") ? base : `${base}/`;
-  pending = Promise.all([fetchBytes(`${root}${ELEVATION_FILE}`), fetchBytes(`${root}${VECTORS_FILE}`)])
+  const version = typeof __EARTH_ASSETS_HASH__ === "undefined" ? "" : __EARTH_ASSETS_HASH__;
+  const url = (file: string) => (version.length > 0 ? `${root}${file}?v=${version}` : `${root}${file}`);
+  pending = Promise.all([fetchBytes(url(ELEVATION_FILE)), fetchBytes(url(VECTORS_FILE))])
     .then(([elevation, vectors]) => decodeEarthAssets(elevation, vectors))
     .catch((error: unknown) => {
       console.warn("Smooth map assets could not be loaded; using classic tiles.", error);

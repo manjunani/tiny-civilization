@@ -121,8 +121,8 @@ class SoundEngine implements SoundHandle {
     this.timers.push(setInterval(() => this.refreshAmbience(), AMBIENCE_REFRESH_MS));
     this.timers.push(setInterval(() => this.maybeBird(), BIRD_TICK_MS));
     this.unsubscribe = useCivStore.subscribe((state, previous) => {
-      if (state.fresh.nonce === previous.fresh.nonce || state.fresh.events.length === 0) return;
-      this.onFresh(state.fresh.events, state.mode === "local" ? state.speed : 1);
+      if (state.fresh.nonce === previous.fresh.nonce || state.fresh.shown.length === 0) return;
+      this.onFresh(state.fresh.shown, state.mode === "local" ? state.speed : 1);
     });
   }
 

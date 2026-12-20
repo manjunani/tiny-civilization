@@ -1,4 +1,7 @@
 import { CompactDecoder } from "./compact";
+import { normalizeBaseUrl } from "./liveUrl";
+
+export { normalizeBaseUrl };
 import { isLiveCitizenDetail, isLiveFrame, isLiveTerrain, liveChronicle, spectatorMessageKind } from "./liveGuard";
 import { ACTIVITY_MESSAGE, activityDue, budgetRefusal, budgetSpent, serverNotice, type ServerNotice } from "./liveNotice";
 import { fillFrameDelta } from "./frameDelta";
@@ -27,17 +30,6 @@ export function reconnectDelay(attempt: number, random: () => number = Math.rand
   const backoff = Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** steps);
   const spread = Math.min(1, Math.max(0, random()));
   return Math.round(backoff * (0.5 + spread));
-}
-
-export function normalizeBaseUrl(input: string): string {
-  const trimmed = input.trim().replace(/\/+$/, "");
-  if (trimmed.length === 0) throw new Error("Enter a server URL, for example http://localhost:8787");
-  const withScheme = /^[a-z]+:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
-  const url = new URL(withScheme);
-  if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new Error(`Unsupported server URL scheme ${url.protocol}`);
-  }
-  return url.href.replace(/\/+$/, "");
 }
 
 export function toWebSocketUrl(baseUrl: string, path: string): string {

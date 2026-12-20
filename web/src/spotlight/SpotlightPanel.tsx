@@ -6,6 +6,7 @@ import { Icon } from "../ui/Icon";
 import { beatsFor, deathOf, endingLine, isNewBeat, lastEventId, type Beat } from "./beats";
 import { ARC_LABELS, pickSpotlight, scoreCitizens, SPOTLIGHT_SIZE, type Candidate } from "./score";
 import "./spotlight.css";
+import { useThrottledCiv } from "../sim/useThrottled";
 
 const RECOMPUTE_MS = 1000;
 const ENDED_HOLD_MS = 20_000;
@@ -87,7 +88,7 @@ function BeatList({ beats, since, ending }: { beats: readonly Beat[]; since: num
 }
 
 function LifeCard({ slot, since }: { slot: Slot; since: number }) {
-  const events = useCivStore((state) => state.events);
+  const events = useThrottledCiv((state) => state.events);
   const beats = useMemo(() => beatsFor(events, slot.candidate.id), [events, slot.candidate.id]);
   const { candidate } = slot;
   const ended = slot.endedLine !== null;

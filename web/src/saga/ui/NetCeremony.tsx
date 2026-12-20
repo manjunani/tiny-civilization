@@ -6,11 +6,12 @@ import { Icon } from "../../ui/Icon";
 import { ceremonyView, PHASE_LABELS, pickLiveCeremony, type CeremonyAnswer, type CeremonyLookups, type CeremonyView } from "../ceremony";
 import { useCeremonyStore } from "../ceremonyStore";
 import "./saga-live.css";
+import { useThrottledCiv } from "../../sim/useThrottled";
 
 const NO_QUESTIONS: NetQuestion[] = [];
 
 export function useCeremonyLookups(): CeremonyLookups {
-  const settlements = useCivStore((state) => state.frame?.settlements);
+  const settlements = useThrottledCiv((state) => state.frame?.settlements);
   const names = useCivStore((state) => state.citizenNames);
   return useMemo(
     () => ({
@@ -82,7 +83,7 @@ export function CeremonyBody({ view, showOutcome = true }: { view: CeremonyView;
 export function NetCeremonyMoment() {
   const questions = useCivStore((state) => state.frame?.net_questions ?? NO_QUESTIONS);
   const now = useCivStore((state) => state.frame?.tick ?? 0);
-  const events = useCivStore((state) => state.events);
+  const events = useThrottledCiv((state) => state.events);
   const terrain = useCivStore((state) => state.terrain);
   const lookups = useCeremonyLookups();
   const dismissed = useCeremonyStore((state) => state.dismissed);

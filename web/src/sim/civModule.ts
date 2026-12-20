@@ -215,8 +215,14 @@ export class CivModule {
   }
 }
 
+export const CIV_WASM_HASH = typeof __CIV_WASM_HASH__ === "undefined" ? "" : __CIV_WASM_HASH__;
+
+export function versionedPath(path: string, hash: string): string {
+  return hash.length > 0 ? `${path}?v=${hash}` : path;
+}
+
 export function wasmUrl(locationHref: string): string {
-  return new URL(`${import.meta.env.BASE_URL}civ.wasm`, locationHref).href;
+  return new URL(versionedPath(`${import.meta.env.BASE_URL}civ.wasm`, CIV_WASM_HASH), locationHref).href;
 }
 
 const WASM_BYTES_WITHOUT_BUILD_SIZE = 2_200_000;
@@ -261,7 +267,7 @@ export function countedResponse(response: Response, onProgress?: WasmProgress): 
   return new Response(stream, { status: response.status, statusText: response.statusText, headers: response.headers });
 }
 
-function hasWasmMagic(bytes: ArrayBuffer): boolean {
+export function hasWasmMagic(bytes: ArrayBuffer): boolean {
   const head = new Uint8Array(bytes, 0, Math.min(4, bytes.byteLength));
   return head.length === 4 && head[0] === 0x00 && head[1] === 0x61 && head[2] === 0x73 && head[3] === 0x6d;
 }
@@ -327,8 +333,10 @@ export async function loadCivModule(
   locationHref: string,
   onImports?: (imports: WasmImportInfo[]) => void,
   onProgress?: WasmProgress,
+  bytes: ArrayBuffer | null = null,
 ): Promise<CivModule> {
-  const module = await compileCivModule(wasmUrl(locationHref), onProgress);
+  const prefetched = bytes !== null && hasWasmMagic(bytes) ? await WebAssembly.compile(bytes).catch(() => null) : null;
+  const module = prefetched ?? (await compileCivModule(wasmUrl(locationHref), onProgress));
   const imports = listImports(module);
   onImports?.(imports);
   const instance = await WebAssembly.instantiate(module, stubImports(imports));

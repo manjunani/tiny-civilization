@@ -4489,3 +4489,8 @@ button.presence-banner__name:hover {
   gap: 6px;
   margin-top: 8px;
 }
+
+.legend-herd {
+  flex: none;
+  filter: drop-shadow(0 0 1px rgba(17, 19, 24, 0.9));
+}

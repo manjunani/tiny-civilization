@@ -10,6 +10,7 @@ import type {
 import type { OriginMainToWorker, OriginWorkerToMain } from "../origin/types";
 import type { WorldMetrics } from "../lab/weirdness";
 import type { ContactMessage, DnaEntry, MachineView, StoryMainToWorker, StoryWorkerToMain, TechProgress } from "../story/contract";
+import type { FrameWire } from "./frameWire";
 
 export const TILE_KINDS = [
   "Water",
@@ -1249,6 +1250,10 @@ export type MainToWorker =
   | { type: "step"; n: number }
   | { type: "command"; command: Command }
   | { type: "inspect"; id: number }
+  | { type: "frameAck"; seq: number }
+  | { type: "pace"; intervalMs: number }
+  | { type: "frameResync" }
+  | { type: "wasmBytes"; bytes: ArrayBuffer | null }
   | { type: "reset"; config: Config }
   | { type: "replay"; config: Config; log: CommandLogEntry[]; untilTick: number | null }
   | { type: "commandLog" }
@@ -1267,6 +1272,7 @@ export type WorkerToMain =
   | CosmosWorkerToMain
   | { type: "terrain"; terrain: TerrainView }
   | { type: "frame"; frame: Frame }
+  | { type: "frameWire"; wire: FrameWire }
   | { type: "inspect"; detail: CitizenDetail | null }
   | { type: "commandLog"; config: Config; tick: number; log: CommandLogEntry[] }
   | { type: "sealCheck"; imports: WasmImportInfo[] }
