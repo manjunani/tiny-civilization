@@ -181,9 +181,9 @@ impl Room {
         self.food as f32 / self.members.max(1) as f32
     }
 
-    fn factor(self) -> f32 {
+    fn factor(self, carried_per_head: f32) -> f32 {
         let space = (self.capacity + HOUSE_SLACK).saturating_sub(self.occupied) as f32 / (self.capacity + HOUSE_SLACK) as f32;
-        let fed = (self.food_per_head() / FOOD_ROOM_PER_HEAD).clamp(0.0, 1.0);
+        let fed = ((self.food_per_head() + carried_per_head) / FOOD_ROOM_PER_HEAD).clamp(0.0, 1.0);
         space.clamp(0.0, 1.0) * fed
     }
 }
@@ -466,14 +466,15 @@ fn conceive(world: &mut World) {
             continue;
         }
         let stored_per_head = room.map_or(0.0, Room::food_per_head);
-        let household = f32::from(c.inventory.food) + f32::from(partner.inventory.food) + stored_per_head;
+        let carried = f32::from(c.inventory.food) + f32::from(partner.inventory.food);
+        let household = carried + stored_per_head;
         if household < 6.0 {
             continue;
         }
         let grow = directive::citizen_bias(world, index).grow;
         let room_factor = match (local_room, room) {
             (false, _) => crowding,
-            (true, Some(room)) => room.factor() * crowding,
+            (true, Some(room)) => room.factor(carried / 2.0) * crowding,
             (true, None) => band_factor(world, index) * crowding,
         };
         let chance = 0.06 * room_factor * (if grow { 2.0 } else { 1.0 }) * c.body.fertility();

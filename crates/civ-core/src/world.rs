@@ -330,7 +330,7 @@ const NAME_STARTS: [&str; 24] = [
 const NAME_SUFFIXES: [&str; 6] = ["the Younger", "the Third", "the Fourth", "the Fifth", "the Sixth", "the Seventh"];
 const NAME_ENDS: [&str; 16] = ["ra", "n", "sa", "li", "m", "th", "ka", "r", "na", "do", "s", "la", "ve", "en", "ia", "ro"];
 
-pub const SIM_VERSION: u32 = 5;
+pub const SIM_VERSION: u32 = 6;
 const AGENT_DRAMA: u8 = 15;
 pub const FRAME_EVENT_LIMIT: usize = 200;
 pub const SNAPSHOT_EVENT_LIMIT: usize = 50;
